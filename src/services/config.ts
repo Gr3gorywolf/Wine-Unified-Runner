@@ -99,7 +99,7 @@ function loadedContainerComponents(
 }
 
 export function defaultSourceForPlatform(): RuntimeSource {
-  return process.platform === 'darwin' ?  'wine-crossover' : 'ge-proton'
+  return process.platform === 'darwin' ? 'wine-crossover' : 'ge-proton'
 }
 
 function nativeDefaults(): DefaultsFile {

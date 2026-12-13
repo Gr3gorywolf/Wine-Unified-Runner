@@ -130,6 +130,20 @@ wur "/games/My Game/Game.exe" --container my-game -- -windowed
 
 WUR recognizes the standard Windows `PATHEXT` formats (`.com`, `.exe`, `.bat`, `.cmd`, `.vbs`, `.vbe`, `.js`, `.jse`, `.wsf`, `.wsh`, `.msc`) plus `.pif`, `.scf`, and `.scr`. Place arguments intended for the Windows program after `--`.
 
+### Passing arguments to the Windows program
+
+Use `--` as a strict separator when the Windows program accepts option-like arguments. WUR processes its own options before the separator and passes every argument after it directly to the executable without interpreting it:
+
+```sh
+wur run data.exe --set key=1 -- --dx11=true --fullscreen
+```
+
+In this example, `--set key=1` is handled by WUR, while `--dx11=true` and `--fullscreen` are passed unchanged to `data.exe`. The same separator works with the shortcut form:
+
+```sh
+wur data.exe --set key=1 -- --dx11=true --fullscreen
+```
+
 ## How WUR works and command reference
 
 WUR is built around four core ideas: a **runtime** provides the Wine or Proton compatibility layer, **components** add optional compatibility capabilities, a **container** keeps one isolated Windows environment, and a **game override** adjusts that environment for one executable. The following sections explain each part and place its commands directly beside it.

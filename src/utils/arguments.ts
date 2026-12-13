@@ -12,25 +12,37 @@ export function positiveInteger(value: string): number {
   return parsed
 }
 
-function firstCommandToken(argv: string[]): string | undefined {
-  let skipNext = false
-  for (const token of argv) {
+function firstCommandTokenIndex(argv: string[]): number | undefined {
+  for (const [index, token] of argv.entries()) {
     if (token === '--') break
-    if (skipNext) {
-      skipNext = false
-      continue
-    }
     if (token === '--json') continue
     if (token.startsWith('-')) continue
-    return token
+    return index
   }
   return undefined
 }
 
 /** Inserts the native `run` command for the documented `wur GAME.exe` form. */
 export function normalizeExecutableFallback(argv: string[], isExecutable: (value: string) => boolean): string[] {
-  const candidate = firstCommandToken(argv)
-  if (!candidate || !isExecutable(candidate)) return argv
-  const index = argv.indexOf(candidate)
+  const index = firstCommandTokenIndex(argv)
+  if (index === undefined || !isExecutable(argv[index])) return argv
   return [...argv.slice(0, index), 'run', ...argv.slice(index)]
+}
+
+export interface RunPassthroughArguments {
+  cliArguments: string[]
+  executableArguments: string[]
+}
+
+/** Removes the run-command `--` boundary before Commander parses WUR options. */
+export function splitRunPassthroughArguments(argv: string[]): RunPassthroughArguments {
+  const commandIndex = firstCommandTokenIndex(argv)
+  const separatorIndex = argv.indexOf('--')
+  if (commandIndex === undefined || argv[commandIndex] !== 'run' || separatorIndex < commandIndex) {
+    return { cliArguments: argv, executableArguments: [] }
+  }
+  return {
+    cliArguments: argv.slice(0, separatorIndex),
+    executableArguments: argv.slice(separatorIndex + 1)
+  }
 }

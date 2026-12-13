@@ -28,6 +28,7 @@ import { isExecutableFallback } from '../src/services/invocation.js'
 import { getPaths } from '../src/services/paths.js'
 import { ignoresComponent, runtimeSources } from '../src/services/sources.js'
 import { readJson, writeJson } from '../src/utils/json.js'
+import { normalizeExecutableFallback, splitRunPassthroughArguments } from '../src/utils/arguments.js'
 import { containerManifestFile } from '../src/utils/filesystem.js'
 import { ensureSharedUserProfile } from '../src/services/profile.js'
 import { findRuntimeBinary, removeRuntime, runtimeId } from '../src/services/runtime.js'
@@ -149,6 +150,25 @@ test('container prepare requires a positional container name and documents depen
   const result = await execFileAsync(process.execPath, [cli, 'container', 'prepare', '--help'])
   assert.match(result.stdout, /prepare \[options\] <name>/)
   assert.match(result.stdout, /install dependencies from container\.json/)
+})
+
+test('run passes every argument after -- directly to the executable', () => {
+  const normalized = normalizeExecutableFallback(
+    ['data.exe', '--set', 'key=1', '--', '--dx11=true', '--fullscreen'],
+    (value) => value.endsWith('.exe')
+  )
+  const split = splitRunPassthroughArguments(normalized)
+
+  assert.deepEqual(split.cliArguments, ['run', 'data.exe', '--set', 'key=1'])
+  assert.deepEqual(split.executableArguments, ['--dx11=true', '--fullscreen'])
+})
+
+test('the run argument separator does not affect other commands', () => {
+  const arguments_ = ['container', 'exec', 'default', '--', '--dx11=true']
+  assert.deepEqual(splitRunPassthroughArguments(arguments_), {
+    cliArguments: arguments_,
+    executableArguments: []
+  })
 })
 
 test('runtime component exclusions are declared by runtime metadata', () => {

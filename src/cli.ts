@@ -42,7 +42,12 @@ import type {
   RuntimeListOptions,
   SettingsOptions
 } from './types/index.js'
-import { collectOption, normalizeExecutableFallback, positiveInteger } from './utils/arguments.js'
+import {
+  collectOption,
+  normalizeExecutableFallback,
+  positiveInteger,
+  splitRunPassthroughArguments
+} from './utils/arguments.js'
 import { commandUsesJson } from './utils/cli.js'
 import { isExecutableFallback } from './utils/executables.js'
 import { colors } from './utils/output.js'
@@ -50,7 +55,7 @@ import { OverrideSetOptions } from './types/cli.js'
 
 let jsonOutput = false
 
-function createProgram(): Command {
+function createProgram(runPassthroughArguments: string[] = []): Command {
   const program = new Command()
     .name('wur')
     .description(
@@ -335,10 +340,10 @@ function createProgram(): Command {
     .option('--set <path=value>', 'override a game setting for this launch', collectOption, [])
     .addHelpText(
       'after',
-      `\n${colors.dim('Repeat --set to override JSONC values for this launch. Paths and values use the same syntax as wur override set.')}`
+      `\n${colors.dim('Repeat --set to override JSONC values for this launch using the same syntax as wur override set. Use -- before option-like arguments that must be passed unchanged to the Windows program.')}`
     )
     .action((executable: string, gameArgs: string[], options: RunOptions, command: Command) =>
-      runExecutable(executable, gameArgs || [], options, commandUsesJson(command))
+      runExecutable(executable, [...(gameArgs || []), ...runPassthroughArguments], options, commandUsesJson(command))
     )
 
   // #endregion Run command
@@ -347,14 +352,15 @@ function createProgram(): Command {
 }
 
 async function main(): Promise<void> {
-  const program = createProgram()
-  const args = normalizeExecutableFallback(process.argv.slice(2), isExecutableFallback)
-  if (!args.length) {
+  const normalizedArguments = normalizeExecutableFallback(process.argv.slice(2), isExecutableFallback)
+  const { cliArguments, executableArguments } = splitRunPassthroughArguments(normalizedArguments)
+  const program = createProgram(executableArguments)
+  if (!cliArguments.length) {
     program.outputHelp()
     return
   }
   try {
-    await program.parseAsync(args, { from: 'user' })
+    await program.parseAsync(cliArguments, { from: 'user' })
   } catch (error) {
     if (error instanceof CommanderError) {
       if (error.exitCode !== 0) process.exitCode = error.exitCode
