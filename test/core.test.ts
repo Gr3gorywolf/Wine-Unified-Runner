@@ -366,7 +366,7 @@ test('WineCX GPTK prepares and registers its bundled DXMT payload', async () => 
   }
 })
 
-test('WineCX GPTK prefers an imported D3DMetal payload for Direct3D 12', async () => {
+test('WineCX GPTK prepares D3DMetal bridges without changing DXMT registry settings', async () => {
   const root = await mkdtemp(join(tmpdir(), 'wur-winecx-d3dmetal-'))
   const paths = portablePaths(root)
   const runtimePath = join(paths.runtimes, 'winecx-gptk--test')
@@ -380,6 +380,10 @@ test('WineCX GPTK prefers an imported D3DMetal payload for Direct3D 12', async (
     await chmod(runtimeBin, 0o755)
     await mkdir(join(external, 'D3DMetal.framework'), { recursive: true })
     await writeFile(join(external, 'libd3dshared.dylib'), 'd3dmetal')
+    await mkdir(join(external, 'wur-forwarders'), { recursive: true })
+    for (const name of ['d3d10.dll', 'd3d11.dll', 'd3d12.dll', 'dxgi.dll']) {
+      await writeFile(join(external, 'wur-forwarders', name), 'apple-forwarder')
+    }
     await mkdir(join(runtimePath, 'DXMT', 'x64'), { recursive: true })
     await writeFile(join(runtimePath, 'DXMT', 'x64', 'winemetal.dll'), 'dxmt')
     await mkdir(unix, { recursive: true })
@@ -405,10 +409,7 @@ test('WineCX GPTK prefers an imported D3DMetal payload for Direct3D 12', async (
       await readFile(join(container.prefix, 'current_winecx-gptk-d3dmetal'), 'utf8'),
       'test:2026-12-13T00:00:00.000Z\n'
     )
-    const commands = await readFile(commandLog, 'utf8')
-    assert.match(commands, /reg delete .*DllOverrides \/v dxgi \/f/u)
-    assert.match(commands, /reg delete .*DllOverrides \/v winemetal \/f/u)
-    assert.doesNotMatch(commands, /reg add/u)
+    assert.equal(existsSync(commandLog), false)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

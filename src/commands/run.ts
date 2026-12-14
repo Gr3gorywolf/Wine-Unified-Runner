@@ -12,6 +12,7 @@ import { getPaths } from '../services/paths.js'
 import type { RunOptions } from '../types/index.js'
 import { output } from '../utils/output.js'
 import { componentRuntimeEnvironment } from '../utils/runtimeEnvironment.js'
+import { resolveGraphicsBackend } from '../services/graphics.js'
 
 export async function runExecutable(
   executable: string,
@@ -33,7 +34,14 @@ export async function runExecutable(
   })
   const execution = await (async () => {
     try {
-      return await runRuntime(prepared.container, prepared.runtime, [executablePath, ...gameArgs], {
+      const backend = resolveGraphicsBackend(prepared.container, prepared.runtime)
+      // Resolve the default without changing the container configuration.
+      const executionContainer = structuredClone(prepared.container)
+      if (backend) {
+        executionContainer.launch.graphicsBackend = backend
+        if (!json) console.error(`Graphics backend: ${backend}`)
+      }
+      return await runRuntime(executionContainer, prepared.runtime, [executablePath, ...gameArgs], {
         protonVerb: prepared.runtime.kind === 'proton' ? 'waitforexitandrun' : 'run',
         cwd: options.cwd ? resolve(options.cwd) : dirname(executablePath),
         installPath: dirname(executablePath),

@@ -19,6 +19,8 @@
   // },
 
   // "launch": {
+  //   // WineCX GPTK defaults to D3DMetal; select DXMT when needed.
+  //   "graphicsBackend": "dxmt", // dxmt | d3dmetal
   //   "enableEsync": true,
   //   "enableFsync": true,
   //   "enableMsync": false,

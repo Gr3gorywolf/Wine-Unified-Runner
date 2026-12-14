@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   loadAppConfig,
@@ -161,14 +161,20 @@ export async function prepareBundledWineCxD3dMetal(
     return false
   }
 
-  // D3DMetal and DXMT both provide DXGI. Prefer the imported GPTK payload for
-  // the complete Direct3D 10/11/12 stack and remove native DLL overrides so
-  // Wine loads the builtin PE modules backed by libd3dshared.
-  const dxmt = { name: 'dxmt' as const, path: join(runtime.path, 'DXMT'), version: runtime.version }
-  const bundledDxmtDlls = existsSync(dxmt.path) ? await dllComponentFiles(dxmt) : []
-  await unregisterNativeDlls(container, runtime, [
-    ...new Set([...Object.values(fallbackComponentDlls).flat(), ...bundledDxmtDlls])
-  ])
+  // Prepare the Unix bridges without changing the prefix's DXMT overrides.
+  // Each launch selects its complete DXGI stack through WINEDLLOVERRIDES.
+  const forwarders = join(external, 'wur-forwarders')
+  const names = ['d3d10.dll', 'd3d11.dll', 'd3d12.dll', 'dxgi.dll']
+  if (!names.every((name) => existsSync(join(forwarders, name)))) return false
+  const builtins = join(runtime.path, 'Wine', 'lib', 'wine', 'x86_64-windows')
+  const backup = join(runtime.path, 'wur-original-graphics')
+  await mkdir(backup, { recursive: true })
+  await mkdir(builtins, { recursive: true })
+  for (const name of names) {
+    const target = join(builtins, name)
+    if (existsSync(target) && !existsSync(join(backup, name))) await copyFile(target, join(backup, name))
+    await copyFile(join(forwarders, name), target)
+  }
 
   const unix = join(runtime.path, 'Wine', 'lib', 'wine', 'x86_64-unix')
   const bridgeTarget = '../../external/libd3dshared.dylib'
@@ -212,7 +218,7 @@ async function prepareWineComponents(
   options: PrepareContainerOptions
 ): Promise<void> {
   if (runtime.source === 'winecx-gptk') {
-    if (await prepareBundledWineCxD3dMetal(container, runtime)) return
+    await prepareBundledWineCxD3dMetal(container, runtime)
     await prepareBundledWineCxDxmt(container, runtime)
     return
   }

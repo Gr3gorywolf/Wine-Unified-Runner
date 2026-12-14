@@ -8,6 +8,7 @@ import { containerRuntimeRefSchema } from './runtime.js'
 
 export const launchOptionsSchema = z
   .object({
+    graphicsBackend: z.enum(['auto', 'dxmt', 'd3dmetal']).optional(),
     enableEsync: z.boolean(),
     enableFsync: z.boolean(),
     enableMsync: z.boolean(),

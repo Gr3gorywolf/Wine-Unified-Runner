@@ -368,7 +368,12 @@ export function resolveContainerManifest(
       'fsr',
       'verboseLogs'
     ] as const
-    onlyKeys(launch, [...booleanKeys, 'dxvkFrameRate', 'fsrSharpness', 'environment'], 'config.json.launch')
+    onlyKeys(
+      launch,
+      [...booleanKeys, 'graphicsBackend', 'dxvkFrameRate', 'fsrSharpness', 'environment'],
+      'config.json.launch'
+    )
+    if (launch.graphicsBackend !== undefined) resolved.launch.graphicsBackend = launch.graphicsBackend
     for (const key of booleanKeys) {
       const value = launch[key]
       if (value !== undefined) resolved.launch[key] = value

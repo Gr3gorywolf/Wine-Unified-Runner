@@ -2,6 +2,7 @@ import type { ComponentSelection, ContainerComponents } from './components.js'
 import type { ContainerRuntimeRef } from './runtime.js'
 
 export interface LaunchOptions {
+  graphicsBackend?: 'auto' | 'dxmt' | 'd3dmetal'
   enableEsync: boolean
   enableFsync: boolean
   enableMsync: boolean
