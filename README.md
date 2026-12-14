@@ -61,7 +61,7 @@ WUR follows the runtime providers, asset selection, prefix preparation, and laun
 | Host platform | Supported runtime sources | Platform default |
 | --- | --- | --- |
 | Linux | GE-Proton, Valve Proton, Proton Archive, Proton-CachyOS, Wine-Lutris | GE-Proton |
-| macOS Apple Silicon | Wine-CrossOver, Wine Staging, Game Porting Toolkit | Wine-CrossOver |
+| macOS Apple Silicon | Wine-CrossOver, Wine Staging, Game Porting Toolkit, WineCX GPTK | Wine-CrossOver |
 | macOS Intel | Wine-CrossOver, Wine Staging | Wine Staging |
 
 Game Porting Toolkit requires Apple Silicon and macOS Sonoma or newer. Runtime and component compatibility is checked before installation or launch. Use `--all` only when you want to inspect the complete cross-platform catalog.
@@ -258,6 +258,16 @@ wur suggest --json
 | `wine-crossover` | Wine-CrossOver | macOS |
 | `wine-staging-macos` | Wine Staging builds by Gcenx | macOS |
 | `game-porting-toolkit` | Apple's Game Porting Toolkit builds packaged by Gcenx | macOS Apple Silicon |
+| `winecx-gptk` | GPTK-capable WineCX builds by dappermint | macOS Apple Silicon (macOS 26+) |
+
+Install and select WineCX GPTK with:
+
+```sh
+wur runtime install winecx-gptk latest
+wur container create my-game --runtime winecx-gptk/latest
+```
+
+When a WineCX GPTK container is prepared, WUR uses an imported D3DMetal payload for Direct3D 10/11/12 when one is present under `Wine/lib/external`. Otherwise, it installs and registers the runtime's bundled DXMT payload for Direct3D 10/11, for both 64-bit and 32-bit programs. The proprietary D3DMetal payload is not redistributed in the upstream archive; its `Wine/lib/external/README` describes how a separate GPTK installation can provide it.
 
 Each runtime declares the components it owns or cannot accept. WUR skips incompatible DLL injection automatically; for example, Proton and CrossOver keep their own graphics stacks untouched.
 
@@ -555,7 +565,7 @@ WUR_NODE_VERSION=22.23.4 npm run build-binary
 
 ## Download integrity
 
-Runtime and component release metadata comes from the upstream GitHub and Lutris APIs used by Heroic. GE-Proton and Proton-CachyOS assets are verified with SHA-512 when the release publishes a checksum. Archives are extracted into a temporary staging directory and moved into managed storage only after extraction succeeds.
+Runtime and component release metadata comes from upstream GitHub and Lutris APIs. GE-Proton and Proton-CachyOS assets are verified with SHA-512 when the release publishes a checksum; WineCX GPTK assets are verified with the release's SHA-256 checksum. Archives are extracted into a temporary staging directory and moved into managed storage only after extraction succeeds.
 
 ## License and attribution
 

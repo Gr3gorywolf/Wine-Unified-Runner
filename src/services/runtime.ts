@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { chmod, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
-import { downloadFile, extractArchive, fetchJson, verifySha512 } from './network.js'
+import { downloadFile, extractArchive, fetchJson, verifyChecksum } from './network.js'
 import { ensurePaths, getPaths } from './paths.js'
 import {
   assetMatchesArchitecture,
@@ -36,6 +36,7 @@ function selectAssets(source: RuntimeSource, release: GithubRelease): GithubAsse
 
 function releaseName(source: RuntimeSource, tag: string, asset: GithubAsset): string {
   if (source === 'proton-archive') return asset.name.replace(/\.tar\.(gz|xz|zst)$/iu, '')
+  if (source === 'winecx-gptk') return tag.replace(/^runtime-v/iu, '')
   return source.startsWith('wine-') ? `Wine-${tag}` : tag
 }
 
@@ -47,12 +48,15 @@ export async function listReleases(source?: RuntimeSource, limit = 30, includeAl
       const data = await fetchJson<GithubRelease[]>(`${info.apiUrl}?per_page=${Math.min(Math.max(limit, 1), 100)}`)
       const entries = data.flatMap((item) => {
         return selectAssets(info.id, item).map((asset) => {
+          const checksumAlgorithm = info.id === 'winecx-gptk' ? 'sha256' : 'sha512'
           const checksum =
-            info.id === 'ge-proton' || info.id === 'proton-cachyos'
-              ? item.assets.find(
-                  (candidate) => candidate.name === asset.name.replace(/\.tar\.(gz|xz|zst)$/i, '.sha512sum')
-                )?.browser_download_url
-              : item.assets.find((candidate) => /sha512sum$/i.test(candidate.name))?.browser_download_url
+            info.id === 'winecx-gptk'
+              ? item.assets.find((candidate) => candidate.name === `${asset.name}.sha256`)?.browser_download_url
+              : info.id === 'ge-proton' || info.id === 'proton-cachyos'
+                ? item.assets.find(
+                    (candidate) => candidate.name === asset.name.replace(/\.tar\.(gz|xz|zst)$/i, '.sha512sum')
+                  )?.browser_download_url
+                : item.assets.find((candidate) => /sha512sum$/i.test(candidate.name))?.browser_download_url
           return {
             source: info.id,
             version: releaseName(info.id, item.tag_name, asset),
@@ -60,6 +64,7 @@ export async function listReleases(source?: RuntimeSource, limit = 30, includeAl
             download: asset.browser_download_url,
             size: asset.size,
             checksum,
+            checksumAlgorithm: checksum ? checksumAlgorithm : undefined,
             notesUrl: item.html_url
           } satisfies RuntimeRelease
         })
@@ -132,13 +137,15 @@ async function resolveRelease(source: RuntimeSource, version: string): Promise<R
 function possibleBinaries(kind: InstalledRuntime['kind']): string[] {
   if (kind === 'proton') return ['proton']
   return [
-    // Wine/GPTK macOS archives are application bundles. This binary is the
-    // command-line Wine loader; Contents/MacOS/wine is only the Finder-facing
-    // bundle launcher and must never be selected for CLI launches.
+    // Most Wine/GPTK macOS archives are application bundles; WineCX GPTK uses
+    // a standalone Wine/ directory. Contents/MacOS/wine is only the
+    // Finder-facing bundle launcher and must never be selected for CLI launches.
     'Contents/Resources/wine/bin/wine64',
     'Contents/Resources/wine/bin/wine',
     'bin/wine64',
     'bin/wine',
+    'Wine/bin/wine64',
+    'Wine/bin/wine',
     'wine/bin/wine64',
     'wine/bin/wine',
     'wine64',
@@ -213,10 +220,11 @@ export async function installRuntime(
   if (!options.quiet) console.error(`Installing ${runtimeSources[source].label} ${release.version}…`)
   const digest = await downloadFile(release.download, archive, `${runtimeSources[source].label} ${release.version}`, {
     quiet: options.quiet,
+    hashAlgorithm: release.checksumAlgorithm,
     onProgress: (progress) => options.onProgress?.(progress * 0.9)
   })
   if (release.checksum) {
-    await verifySha512(release.checksum, digest)
+    await verifyChecksum(release.checksum, digest, release.checksumAlgorithm)
     options.onProgress?.(93)
   }
 

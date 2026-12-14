@@ -234,7 +234,7 @@ async function dllFiles(directory: string | undefined): Promise<string[]> {
     .sort((left, right) => left.localeCompare(right))
 }
 
-async function componentDllDirectories(component: InstalledComponent): Promise<{
+async function componentDllDirectories(component: Pick<InstalledComponent, 'name' | 'path' | 'version'>): Promise<{
   x64?: string
   x32?: string
   files: string[]
@@ -247,12 +247,17 @@ async function componentDllDirectories(component: InstalledComponent): Promise<{
 }
 
 /** Lists every registry override owned by one downloaded DLL component. */
-export async function dllComponentFiles(component: InstalledComponent): Promise<string[]> {
+export async function dllComponentFiles(
+  component: Pick<InstalledComponent, 'name' | 'path' | 'version'>
+): Promise<string[]> {
   return (await componentDllDirectories(component)).files
 }
 
 /** Copies a downloaded DXVK-family component into a Wine prefix. Registry overrides are applied by the caller. */
-export async function applyDllComponent(component: InstalledComponent, prefix: string): Promise<string[]> {
+export async function applyDllComponent(
+  component: Pick<InstalledComponent, 'name' | 'path' | 'version'>,
+  prefix: string
+): Promise<string[]> {
   const { x64, x32, files } = await componentDllDirectories(component)
   const windows = join(prefix, 'drive_c', 'windows')
   await Promise.all([

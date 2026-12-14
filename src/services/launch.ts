@@ -121,6 +121,12 @@ export function buildLaunchEnvironment(
     WINEPREFIX: container.prefix,
     WINE_FULLSCREEN_FSR: launch.fsr ? '1' : '0'
   }
+  if (runtime.source === 'winecx-gptk') {
+    const bundledLibraries = join(runtime.path, 'Wine', 'lib')
+    environment.DYLD_FALLBACK_LIBRARY_PATH = environment.DYLD_FALLBACK_LIBRARY_PATH
+      ? `${bundledLibraries}:${environment.DYLD_FALLBACK_LIBRARY_PATH}`
+      : bundledLibraries
+  }
   if (launch.fsr) environment.WINE_FULLSCREEN_FSR_STRENGTH = String(launch.fsrSharpness)
   if (launch.showFps) {
     if (process.platform === 'darwin') environment.MTL_HUD_ENABLED = '1'

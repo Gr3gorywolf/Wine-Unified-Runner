@@ -8,7 +8,8 @@ const runtimeSourceNames = new Set<RuntimeSource>([
   'wine-lutris',
   'wine-crossover',
   'wine-staging-macos',
-  'game-porting-toolkit'
+  'game-porting-toolkit',
+  'winecx-gptk'
 ])
 
 export const runtimeSources: Record<RuntimeSource, RuntimeSourceInfo> = {
@@ -75,6 +76,16 @@ export const runtimeSources: Record<RuntimeSource, RuntimeSourceInfo> = {
     apiUrl: 'https://api.github.com/repos/Gcenx/game-porting-toolkit/releases',
     kind: 'toolkit',
     platforms: ['darwin'],
+    architectures: ['arm64'],
+    ignoredComponents: ['dxvk', 'dxvk-nvapi', 'vkd3d', 'dxvk-macos', 'dxmt']
+  },
+  'winecx-gptk': {
+    id: 'winecx-gptk',
+    label: 'WineCX GPTK (dappermint)',
+    apiUrl: 'https://api.github.com/repos/dappermint/winecx-gptk/releases',
+    kind: 'toolkit',
+    platforms: ['darwin'],
+    architectures: ['arm64'],
     ignoredComponents: ['dxvk', 'dxvk-nvapi', 'vkd3d', 'dxvk-macos', 'dxmt']
   }
 }
@@ -104,9 +115,9 @@ export function sourcesForPlatform(includeAll = false): RuntimeSourceInfo[] {
 }
 
 export function canRunRuntimeOnThisSystem(source: RuntimeSource): boolean {
-  if (!runtimeSources[source].platforms.includes(process.platform)) return false
-  // Heroic only offers GPTK on Apple Silicon Macs. It also requires macOS Sonoma or newer.
-  if (source === 'game-porting-toolkit' && process.arch !== 'arm64') return false
+  const runtime = runtimeSources[source]
+  if (!runtime.platforms.includes(process.platform)) return false
+  if (runtime.architectures && !runtime.architectures.includes(process.arch)) return false
   return true
 }
 
@@ -138,6 +149,7 @@ export function isArchiveAsset(name: string): boolean {
 
 export function assetMatchesArchitecture(source: RuntimeSource, assetName: string): boolean {
   if (!isArchiveAsset(assetName)) return false
+  if (source === 'winecx-gptk') return assetName === 'Libraries.tar.gz'
   if (source === 'ge-proton') {
     const armAsset = /-(aarch64|arm64)\.tar\.(gz|xz|zst)$/i.test(assetName)
     return process.arch === 'arm64' ? armAsset : !armAsset

@@ -57,7 +57,7 @@ export async function downloadFile(
   }
 
   const total = Number(response.headers['content-length'] || 0)
-  const hash = createHash('sha512')
+  const hash = createHash(options.hashAlgorithm || 'sha512')
   let received = 0
   let lastReport = 0
   let lastProgress = -1
@@ -93,10 +93,14 @@ export async function downloadFile(
   }
 }
 
-export async function verifySha512(checksumUrl: string, digest: string): Promise<void> {
+export async function verifyChecksum(
+  checksumUrl: string,
+  digest: string,
+  algorithm: NonNullable<DownloadOptions['hashAlgorithm']> = 'sha512'
+): Promise<void> {
   const checksums = await fetchText(checksumUrl)
   if (!checksums.toLowerCase().includes(digest.toLowerCase())) {
-    throw new Error(`SHA-512 verification failed against ${checksumUrl}`)
+    throw new Error(`${algorithm.toUpperCase()} verification failed against ${checksumUrl}`)
   }
 }
 

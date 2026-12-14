@@ -1,3 +1,5 @@
+import type { ChecksumAlgorithm } from './network.js'
+
 export type RuntimeSource =
   | 'ge-proton'
   | 'proton'
@@ -7,6 +9,7 @@ export type RuntimeSource =
   | 'wine-crossover'
   | 'wine-staging-macos'
   | 'game-porting-toolkit'
+  | 'winecx-gptk'
 
 export type RuntimeKind = 'proton' | 'wine' | 'toolkit' | 'crossover'
 
@@ -17,6 +20,7 @@ export interface RuntimeRelease {
   download: string
   size: number
   checksum?: string
+  checksumAlgorithm?: ChecksumAlgorithm
   notesUrl: string
   latest?: boolean
 }

@@ -8,7 +8,8 @@ export const runtimeSourceSchema = z.enum([
   'wine-lutris',
   'wine-crossover',
   'wine-staging-macos',
-  'game-porting-toolkit'
+  'game-porting-toolkit',
+  'winecx-gptk'
 ])
 
 export const runtimeKindSchema = z.enum(['proton', 'wine', 'toolkit', 'crossover'])
@@ -27,6 +28,7 @@ export const runtimeReleaseSchema = z
     download: z.string().url(),
     size: z.number().nonnegative(),
     checksum: z.string().optional(),
+    checksumAlgorithm: z.enum(['sha256', 'sha512']).optional(),
     notesUrl: z.string().url(),
     latest: z.boolean().optional()
   })

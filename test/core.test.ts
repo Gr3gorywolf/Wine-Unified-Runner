@@ -22,11 +22,18 @@ import {
   setAtPath
 } from '../src/services/config.js'
 import { applyDllComponent, removeComponent } from '../src/services/components.js'
-import { buildContainer, createContainer, prepareContainer, removeContainer } from '../src/services/containers.js'
+import {
+  buildContainer,
+  createContainer,
+  prepareBundledWineCxD3dMetal,
+  prepareBundledWineCxDxmt,
+  prepareContainer,
+  removeContainer
+} from '../src/services/containers.js'
 import { buildLaunchEnvironment, runRuntime } from '../src/services/launch.js'
 import { isExecutableFallback } from '../src/services/invocation.js'
 import { getPaths } from '../src/services/paths.js'
-import { ignoresComponent, runtimeSources } from '../src/services/sources.js'
+import { assetMatchesArchitecture, ignoresComponent, runtimeSources } from '../src/services/sources.js'
 import { readJson, writeJson } from '../src/utils/json.js'
 import { normalizeExecutableFallback, splitRunPassthroughArguments } from '../src/utils/arguments.js'
 import { containerManifestFile } from '../src/utils/filesystem.js'
@@ -175,6 +182,16 @@ test('runtime component exclusions are declared by runtime metadata', () => {
   assert.equal(ignoresComponent('wine-crossover', 'dxvk-macos'), false)
   assert.equal(ignoresComponent('wine-staging-macos', 'dxvk-macos'), false)
   assert.deepEqual(runtimeSources['wine-crossover'].ignoredComponents, ['dxvk', 'dxvk-nvapi', 'vkd3d', 'dxmt'])
+  assert.deepEqual(runtimeSources['winecx-gptk'].architectures, ['arm64'])
+  assert.deepEqual(runtimeSources['winecx-gptk'].ignoredComponents, [
+    'dxvk',
+    'dxvk-nvapi',
+    'vkd3d',
+    'dxvk-macos',
+    'dxmt'
+  ])
+  assert.equal(assetMatchesArchitecture('winecx-gptk', 'Libraries.tar.gz'), true)
+  assert.equal(assetMatchesArchitecture('winecx-gptk', 'source.tar.gz'), false)
   assert.equal(runtimeSources['proton-archive'].kind, 'proton')
   assert.equal(ignoresComponent('proton-archive', 'dxvk'), true)
 })
@@ -294,6 +311,104 @@ test('container prepare disables a DLL component through registry overrides with
     await prepareContainer(container, paths)
     assert.match(await readFile(commandLog, 'utf8'), /reg add .*DllOverrides \/v d3d11 \/d native,builtin \/f/u)
     assert.equal(await readFile(marker, 'utf8'), 'test\n')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('WineCX GPTK prepares and registers its bundled DXMT payload', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wur-winecx-dxmt-'))
+  const paths = portablePaths(root)
+  const runtimePath = join(paths.runtimes, 'winecx-gptk--test')
+  const runtimeBin = join(runtimePath, 'Wine', 'bin', 'wine64')
+  const commandLog = join(root, 'runtime-commands.log')
+  try {
+    await mkdir(dirname(runtimeBin), { recursive: true })
+    await writeFile(runtimeBin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(commandLog)}\nexit 0\n`)
+    await chmod(runtimeBin, 0o755)
+    await mkdir(join(runtimePath, 'DXMT', 'x64'), { recursive: true })
+    await mkdir(join(runtimePath, 'DXMT', 'x32'), { recursive: true })
+    await writeFile(join(runtimePath, 'DXMT', 'x64', 'd3d11.dll'), 'dxmt-64')
+    await writeFile(join(runtimePath, 'DXMT', 'x64', 'dxgi.dll'), 'dxmt-dxgi-64')
+    await writeFile(join(runtimePath, 'DXMT', 'x32', 'd3d11.dll'), 'dxmt-32')
+
+    const container = newContainer('winecx', testDefaults, paths)
+    const runtime = {
+      id: 'winecx-gptk--test',
+      source: 'winecx-gptk',
+      version: 'test',
+      kind: 'toolkit',
+      path: runtimePath,
+      bin: runtimeBin,
+      installedAt: '2026-12-13T00:00:00.000Z',
+      release: { date: '2026-12-13', download: 'https://example.invalid/runtime', notesUrl: 'https://example.invalid' }
+    } satisfies InstalledRuntime
+
+    await prepareBundledWineCxDxmt(container, runtime)
+
+    assert.equal(
+      await readFile(join(container.prefix, 'drive_c', 'windows', 'system32', 'd3d11.dll'), 'utf8'),
+      'dxmt-64'
+    )
+    assert.equal(
+      await readFile(join(container.prefix, 'drive_c', 'windows', 'syswow64', 'd3d11.dll'), 'utf8'),
+      'dxmt-32'
+    )
+    assert.equal(
+      await readFile(join(container.prefix, 'current_winecx-gptk-dxmt'), 'utf8'),
+      'test:2026-12-13T00:00:00.000Z\n'
+    )
+    const commands = await readFile(commandLog, 'utf8')
+    assert.match(commands, /reg add .*DllOverrides \/v d3d11 \/d native,builtin \/f/u)
+    assert.match(commands, /reg add .*DllOverrides \/v dxgi \/d native,builtin \/f/u)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('WineCX GPTK prefers an imported D3DMetal payload for Direct3D 12', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wur-winecx-d3dmetal-'))
+  const paths = portablePaths(root)
+  const runtimePath = join(paths.runtimes, 'winecx-gptk--test')
+  const runtimeBin = join(runtimePath, 'Wine', 'bin', 'wine64')
+  const external = join(runtimePath, 'Wine', 'lib', 'external')
+  const unix = join(runtimePath, 'Wine', 'lib', 'wine', 'x86_64-unix')
+  const commandLog = join(root, 'runtime-commands.log')
+  try {
+    await mkdir(dirname(runtimeBin), { recursive: true })
+    await writeFile(runtimeBin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(commandLog)}\nexit 0\n`)
+    await chmod(runtimeBin, 0o755)
+    await mkdir(join(external, 'D3DMetal.framework'), { recursive: true })
+    await writeFile(join(external, 'libd3dshared.dylib'), 'd3dmetal')
+    await mkdir(join(runtimePath, 'DXMT', 'x64'), { recursive: true })
+    await writeFile(join(runtimePath, 'DXMT', 'x64', 'winemetal.dll'), 'dxmt')
+    await mkdir(unix, { recursive: true })
+    await writeFile(join(unix, 'd3d12.so'), 'old bridge')
+
+    const container = newContainer('winecx-d3dmetal', testDefaults, paths)
+    const runtime = {
+      id: 'winecx-gptk--test',
+      source: 'winecx-gptk',
+      version: 'test',
+      kind: 'toolkit',
+      path: runtimePath,
+      bin: runtimeBin,
+      installedAt: '2026-12-13T00:00:00.000Z',
+      release: { date: '2026-12-13', download: 'https://example.invalid/runtime', notesUrl: 'https://example.invalid' }
+    } satisfies InstalledRuntime
+
+    assert.equal(await prepareBundledWineCxD3dMetal(container, runtime), true)
+    for (const name of ['d3d10.so', 'd3d11.so', 'd3d12.so', 'dxgi.so']) {
+      assert.equal(await readlink(join(unix, name)), '../../external/libd3dshared.dylib')
+    }
+    assert.equal(
+      await readFile(join(container.prefix, 'current_winecx-gptk-d3dmetal'), 'utf8'),
+      'test:2026-12-13T00:00:00.000Z\n'
+    )
+    const commands = await readFile(commandLog, 'utf8')
+    assert.match(commands, /reg delete .*DllOverrides \/v dxgi \/f/u)
+    assert.match(commands, /reg delete .*DllOverrides \/v winemetal \/f/u)
+    assert.doesNotMatch(commands, /reg add/u)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -516,6 +631,33 @@ test('macOS Wine bundles use the command-line loader instead of the Finder launc
     assert.equal(await findRuntimeBinary(runtime, 'toolkit'), cliWine)
   } finally {
     await rm(runtime, { recursive: true, force: true })
+  }
+})
+
+test('WineCX GPTK uses its packaged Wine loader and bundled library path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wur-winecx-gptk-'))
+  const cliWine = join(root, 'Wine', 'bin', 'wine64')
+  try {
+    await mkdir(dirname(cliWine), { recursive: true })
+    await writeFile(cliWine, '')
+    assert.equal(await findRuntimeBinary(root, 'toolkit'), cliWine)
+
+    const paths = portablePaths(root)
+    const container = newContainer('winecx', testDefaults, paths)
+    const runtime = {
+      id: 'winecx-gptk--test',
+      source: 'winecx-gptk',
+      version: 'test',
+      kind: 'toolkit',
+      path: root,
+      bin: cliWine,
+      installedAt: '2026-01-01T00:00:00.000Z',
+      release: { date: '2026-01-01', download: 'https://example.invalid/runtime', notesUrl: 'https://example.invalid' }
+    } satisfies InstalledRuntime
+    const environment = buildLaunchEnvironment(container, runtime)
+    assert.equal(environment.DYLD_FALLBACK_LIBRARY_PATH?.split(':')[0], join(root, 'Wine', 'lib'))
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 

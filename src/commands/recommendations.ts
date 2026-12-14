@@ -28,11 +28,13 @@ export function suggestConfiguration(json: boolean): void {
         runnable: canRunRuntimeOnThisSystem(source.id),
         recommended: source.id === suggestedRuntime,
         note:
-          source.id === 'game-porting-toolkit' && process.arch !== 'arm64'
-            ? 'GPTK requires Apple Silicon and macOS Sonoma or later.'
-            : source.kind === 'proton'
-              ? 'Proton is supported on Linux.'
-              : undefined
+          source.id === 'winecx-gptk'
+            ? 'WineCX GPTK requires Apple Silicon and macOS 26 or later.'
+            : source.id === 'game-porting-toolkit' && process.arch !== 'arm64'
+              ? 'GPTK requires Apple Silicon and macOS Sonoma or later.'
+              : source.kind === 'proton'
+                ? 'Proton is supported on Linux.'
+                : undefined
       })),
       components: compatibleComponentRecommendations().map((component) => ({
         ...component,

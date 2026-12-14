@@ -7,6 +7,7 @@ export interface RuntimeSourceInfo {
   apiUrl: string
   kind: RuntimeKind
   platforms: NodeJS.Platform[]
+  architectures?: NodeJS.Architecture[]
   /** Components WUR must never inject or override for this runtime. */
   ignoredComponents: ComponentName[]
   stagingOnly?: boolean

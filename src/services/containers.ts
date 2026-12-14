@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   loadAppConfig,
@@ -122,7 +122,7 @@ async function unregisterNativeDlls(
       container,
       runtime,
       ['reg', 'delete', 'HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides', '/v', dll.replace(/\.dll$/i, ''), '/f'],
-      { protonVerb: 'run' }
+      { protonVerb: 'run', inheritStdio: false }
     ).catch(() => undefined)
   }
 }
@@ -132,6 +132,61 @@ const fallbackComponentDlls: Record<ContainerWineComponentRequest['name'], strin
   'dxvk-macos': ['d3d9.dll', 'd3d10core.dll', 'd3d11.dll', 'dxgi.dll'],
   'dxvk-nvapi': ['nvapi.dll', 'nvapi64.dll'],
   vkd3d: ['d3d12.dll', 'd3d12core.dll']
+}
+
+export async function prepareBundledWineCxDxmt(container: ContainerConfig, runtime: InstalledRuntime): Promise<void> {
+  const path = join(runtime.path, 'DXMT')
+  if (!existsSync(path)) throw new Error(`WineCX GPTK does not contain its bundled DXMT payload: ${path}`)
+
+  // Clear overrides left by a previously selected external graphics
+  // component, then register the DXMT build shipped and tested with this
+  // runtime. The DLL files themselves are intentionally left in place.
+  await unregisterNativeDlls(container, runtime, [...new Set(Object.values(fallbackComponentDlls).flat())])
+
+  const component = { name: 'dxmt' as const, path, version: runtime.version }
+  const marker = join(container.prefix, 'current_winecx-gptk-dxmt')
+  const revision = `${runtime.version}:${runtime.installedAt}`
+  const current = existsSync(marker) && (await readFile(marker, 'utf8')).trim() === revision
+  const dlls = current ? await dllComponentFiles(component) : await applyDllComponent(component, container.prefix)
+  await registerNativeDlls(container, runtime, dlls)
+  if (!current) await writeFile(marker, `${revision}\n`, 'utf8')
+}
+
+export async function prepareBundledWineCxD3dMetal(
+  container: ContainerConfig,
+  runtime: InstalledRuntime
+): Promise<boolean> {
+  const external = join(runtime.path, 'Wine', 'lib', 'external')
+  if (!existsSync(join(external, 'D3DMetal.framework')) || !existsSync(join(external, 'libd3dshared.dylib'))) {
+    return false
+  }
+
+  // D3DMetal and DXMT both provide DXGI. Prefer the imported GPTK payload for
+  // the complete Direct3D 10/11/12 stack and remove native DLL overrides so
+  // Wine loads the builtin PE modules backed by libd3dshared.
+  const dxmt = { name: 'dxmt' as const, path: join(runtime.path, 'DXMT'), version: runtime.version }
+  const bundledDxmtDlls = existsSync(dxmt.path) ? await dllComponentFiles(dxmt) : []
+  await unregisterNativeDlls(container, runtime, [
+    ...new Set([...Object.values(fallbackComponentDlls).flat(), ...bundledDxmtDlls])
+  ])
+
+  const unix = join(runtime.path, 'Wine', 'lib', 'wine', 'x86_64-unix')
+  const bridgeTarget = '../../external/libd3dshared.dylib'
+  await mkdir(unix, { recursive: true })
+  for (const name of ['d3d10.so', 'd3d11.so', 'd3d12.so', 'dxgi.so']) {
+    const bridge = join(unix, name)
+    const currentTarget = await readlink(bridge).catch(() => undefined)
+    if (currentTarget === bridgeTarget) continue
+    await rm(bridge, { force: true })
+    await symlink(bridgeTarget, bridge)
+  }
+  await mkdir(container.prefix, { recursive: true })
+  await writeFile(
+    join(container.prefix, 'current_winecx-gptk-d3dmetal'),
+    `${runtime.version}:${runtime.installedAt}\n`,
+    'utf8'
+  )
+  return true
 }
 
 async function componentRegistryDlls(
@@ -156,6 +211,11 @@ async function prepareWineComponents(
   paths: Paths,
   options: PrepareContainerOptions
 ): Promise<void> {
+  if (runtime.source === 'winecx-gptk') {
+    if (await prepareBundledWineCxD3dMetal(container, runtime)) return
+    await prepareBundledWineCxDxmt(container, runtime)
+    return
+  }
   const requested: ContainerWineComponentRequest[] = [
     { selection: 'dxvk', name: process.platform === 'darwin' ? 'dxvk-macos' : 'dxvk' },
     { selection: 'dxvkNvapi', name: 'dxvk-nvapi' },
