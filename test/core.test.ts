@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { release as osRelease, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import test from 'node:test'
 import {
   applyGameOverrideExpressions,
   applyGameOverrides,
+  defaultSourceForPlatform,
   loadAppConfig,
   loadContainer,
   loadDefaults,
@@ -96,10 +97,22 @@ test('defaults create a portable container.json base', async () => {
     const container = newContainer('my-game', defaults, paths)
     assert.equal(container.name, 'my-game')
     assert.equal(container.prefix, join(home, 'containers', 'my-game', 'prefix'))
-    assert.equal(container.components.dxvk.enabled, true)
+    if (process.platform === 'darwin' && process.arch === 'arm64' && Number.parseInt(osRelease(), 10) >= 25) {
+      assert.equal(container.runtime.source, 'winecx-gptk')
+      assert.equal(container.components.dxvk.enabled, false)
+    } else {
+      assert.equal(container.components.dxvk.enabled, true)
+    }
   } finally {
     await rm(home, { recursive: true, force: true })
   }
+})
+
+test('platform default selects WineCX only on compatible Apple Silicon macOS', () => {
+  assert.equal(defaultSourceForPlatform('darwin', 'arm64', 25), 'winecx-gptk')
+  assert.equal(defaultSourceForPlatform('darwin', 'arm64', 24), 'wine-crossover')
+  assert.equal(defaultSourceForPlatform('darwin', 'x64', 25), 'wine-crossover')
+  assert.equal(defaultSourceForPlatform('linux', 'arm64', 25), 'ge-proton')
 })
 
 const cliPath = resolve(process.cwd(), 'dist', 'src', 'cli.js')

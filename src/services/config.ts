@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { release as osRelease } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { ensurePaths, getPaths } from './paths.js'
 import { ignoresComponent, isRuntimeSource } from './sources.js'
@@ -98,19 +99,25 @@ function loadedContainerComponents(
   return result
 }
 
-export function defaultSourceForPlatform(): RuntimeSource {
-  return process.platform === 'darwin' ? 'wine-crossover' : 'ge-proton'
+export function defaultSourceForPlatform(
+  platform = process.platform,
+  architecture = process.arch,
+  darwinMajor = Number.parseInt(osRelease(), 10)
+): RuntimeSource {
+  if (platform !== 'darwin') return 'ge-proton'
+  return architecture === 'arm64' && darwinMajor >= 25 ? 'winecx-gptk' : 'wine-crossover'
 }
 
 function nativeDefaults(): DefaultsFile {
   const isMac = process.platform === 'darwin'
+  const source = defaultSourceForPlatform()
   return {
     schemaVersion: 1,
     container: {
-      runtime: { source: defaultSourceForPlatform(), version: 'latest' },
+      runtime: { source, version: 'latest' },
       architecture: 'win64',
       components: {
-        dxvk: { enabled: true, version: 'latest' },
+        dxvk: { enabled: source !== 'winecx-gptk', version: 'latest' },
         dxvkNvapi: { enabled: false, version: 'latest' },
         vkd3d: { enabled: !isMac, version: 'latest' },
         eacRuntime: { enabled: !isMac, version: 'latest' },
@@ -139,6 +146,7 @@ function platformizeDefaults(defaults: DefaultsFile): DefaultsFile {
   if (process.platform === 'darwin' && copy.container.runtime.source === 'ge-proton') {
     copy.container.runtime.source = defaultSourceForPlatform()
     copy.container.runtime.version = 'latest'
+    if (copy.container.runtime.source === 'winecx-gptk') copy.container.components.dxvk.enabled = false
     copy.container.components.vkd3d.enabled = false
     copy.container.components.eacRuntime.enabled = false
     copy.container.components.battleyeRuntime.enabled = false

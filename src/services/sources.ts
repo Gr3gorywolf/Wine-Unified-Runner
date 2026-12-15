@@ -1,3 +1,4 @@
+import { release as osRelease } from 'node:os'
 import type { ComponentName, ComponentRecommendation, RuntimeSource, RuntimeSourceInfo } from '../types/index.js'
 
 const runtimeSourceNames = new Set<RuntimeSource>([
@@ -118,6 +119,7 @@ export function canRunRuntimeOnThisSystem(source: RuntimeSource): boolean {
   const runtime = runtimeSources[source]
   if (!runtime.platforms.includes(process.platform)) return false
   if (runtime.architectures && !runtime.architectures.includes(process.arch)) return false
+  if (source === 'winecx-gptk' && Number.parseInt(osRelease(), 10) < 25) return false
   return true
 }
 

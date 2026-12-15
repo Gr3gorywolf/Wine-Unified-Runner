@@ -61,10 +61,12 @@ WUR follows the runtime providers, asset selection, prefix preparation, and laun
 | Host platform | Supported runtime sources | Platform default |
 | --- | --- | --- |
 | Linux | GE-Proton, Valve Proton, Proton Archive, Proton-CachyOS, Wine-Lutris | GE-Proton |
-| macOS Apple Silicon | Wine-CrossOver, Wine Staging, Game Porting Toolkit, WineCX GPTK | Wine-CrossOver |
-| macOS Intel | Wine-CrossOver, Wine Staging | Wine Staging |
+| macOS Apple Silicon (macOS 26+) | Wine-CrossOver, Wine Staging, Game Porting Toolkit, WineCX GPTK | WineCX GPTK |
+| macOS Apple Silicon (older macOS) | Wine-CrossOver, Wine Staging, Game Porting Toolkit | Wine-CrossOver |
+| macOS Intel | Wine-CrossOver, Wine Staging | Wine-CrossOver |
 
 Game Porting Toolkit requires Apple Silicon and macOS Sonoma or newer. Runtime and component compatibility is checked before installation or launch. Use `--all` only when you want to inspect the complete cross-platform catalog.
+The platform default applies to new installations. Existing `config/defaults.json` selections remain editable with `wur defaults set --set runtime.source=winecx-gptk`; existing containers retain their runtime.
 
 ## Installation
 
