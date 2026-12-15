@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { loadContainer, parseRuntimeReference, saveContainer } from '../services/config.js'
 import {
   buildContainer,
@@ -26,6 +26,7 @@ import { containerComponentKey, requireContainerName } from '../utils/cli.js'
 import { output } from '../utils/output.js'
 import { componentRuntimeEnvironment } from '../utils/runtimeEnvironment.js'
 import { applySettings } from '../utils/settings.js'
+import { importsD3d12, resolveGraphicsBackend } from '../services/graphics.js'
 
 export async function buildContainers(
   nameArgument: string | undefined,
@@ -180,10 +181,24 @@ export async function executeInContainer(
 ): Promise<void> {
   const paths = getPaths()
   const container = await loadContainer(requireContainerName(undefined, options), paths)
-  const prepared = await prepareContainer(container, paths)
+  const candidate = structuredClone(container)
+  const hostProgram = /^[a-z]:[\\/]/iu.test(program)
+    ? join(candidate.prefix, 'drive_c', program.slice(3).replaceAll('\\', '/'))
+    : isAbsolute(program)
+      ? program
+      : resolve(options.cwd || process.cwd(), program)
+  const detectedDx12 =
+    candidate.runtime.source === 'winecx-gptk' &&
+    candidate.launch.graphicsBackend === undefined &&
+    importsD3d12(hostProgram)
+  if (detectedDx12) candidate.launch.graphicsBackend = 'd3dmetal'
+  const prepared = await prepareContainer(candidate, paths, { persist: !detectedDx12 })
   const execution = await (async () => {
     try {
-      return await runRuntime(prepared.container, prepared.runtime, [program, ...programArguments], {
+      const backend = resolveGraphicsBackend(prepared.container, prepared.runtime)
+      const executionContainer = structuredClone(prepared.container)
+      if (backend) executionContainer.launch.graphicsBackend = backend
+      return await runRuntime(executionContainer, prepared.runtime, [program, ...programArguments], {
         protonVerb: prepared.runtime.kind === 'proton' ? 'waitforexitandrun' : 'run',
         cwd: options.cwd ? resolve(options.cwd) : undefined,
         extraEnv: await componentRuntimeEnvironment(prepared.container, prepared.runtime)

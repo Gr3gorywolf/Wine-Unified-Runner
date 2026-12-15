@@ -177,15 +177,15 @@ export function buildLaunchEnvironment(
     }
   }
   if (runtime.source === 'winecx-gptk') {
-    if (launch.graphicsBackend !== 'dxmt') {
+    const d3dmetal = launch.graphicsBackend === 'auto' || launch.graphicsBackend === 'd3dmetal'
+    if (d3dmetal) {
       environment.CX_APPLEGPTK_LIBD3DSHARED_PATH = join(runtime.path, 'Wine', 'lib', 'external', 'libd3dshared.dylib')
     } else {
       delete environment.CX_APPLEGPTK_LIBD3DSHARED_PATH
     }
-    const graphics =
-      launch.graphicsBackend !== 'dxmt'
-        ? 'd3d10,d3d10_1,d3d10core,d3d11,d3d12,d3d12core,dxgi=b;nvapi,nvapi64,nvngx,winemetal=b'
-        : 'd3d10core,d3d11,dxgi,winemetal=n,b;d3d12,d3d12core=b'
+    const graphics = d3dmetal
+      ? 'd3d10,d3d10_1,d3d10core,d3d11,d3d12,d3d12core,dxgi=b;nvapi,nvapi64,nvngx,winemetal=b'
+      : 'd3d10core,d3d11,dxgi,winemetal=n,b;d3d12,d3d12core=b'
     environment.WINEDLLOVERRIDES = [environment.WINEDLLOVERRIDES, graphics].filter(Boolean).join(';')
   }
   return environment

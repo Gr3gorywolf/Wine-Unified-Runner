@@ -12,7 +12,7 @@ import { getPaths } from '../services/paths.js'
 import type { RunOptions } from '../types/index.js'
 import { output } from '../utils/output.js'
 import { componentRuntimeEnvironment } from '../utils/runtimeEnvironment.js'
-import { resolveGraphicsBackend } from '../services/graphics.js'
+import { importsD3d12, resolveGraphicsBackend } from '../services/graphics.js'
 
 export async function runExecutable(
   executable: string,
@@ -29,8 +29,13 @@ export async function runExecutable(
     ? await loadContainer(selectedContainer, paths)
     : await ensureDefaultContainer(paths)
   const launchContainer = applyGameOverrides(container, effectiveOverrides)
+  const detectedDx12 =
+    launchContainer.runtime.source === 'winecx-gptk' &&
+    launchContainer.launch.graphicsBackend === undefined &&
+    importsD3d12(executablePath)
+  if (detectedDx12) launchContainer.launch.graphicsBackend = 'd3dmetal'
   const prepared = await prepareContainer(launchContainer, paths, {
-    persist: !hasGameLaunchOverrides(effectiveOverrides)
+    persist: !hasGameLaunchOverrides(effectiveOverrides) && !detectedDx12
   })
   const execution = await (async () => {
     try {

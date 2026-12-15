@@ -267,15 +267,15 @@ wur runtime install winecx-gptk latest
 wur container create my-game --runtime winecx-gptk/latest
 ```
 
-WineCX GPTK keeps the bundled DXMT installed and prepares D3DMetal bridges when its separately imported payload exists under `Wine/lib/external`. D3DMetal is the default backend for Direct3D 10/11/12. Each launch uses process-local DLL overrides, so DXMT can be selected for games that need it without removing either backend.
+WineCX GPTK uses its bundled DXMT by default for Direct3D 10/11, preserving the runtime's original graphics behavior. Games that require Direct3D 12 can select D3DMetal when its separately imported Apple payload exists under `Wine/lib/external`. Each launch uses process-local DLL overrides so both backends can share a container without combining their DXGI implementations.
 
-WUR does not inspect executables or game arguments to select the graphics backend. Set `launch.graphicsBackend=dxmt` explicitly when a game needs DXMT; existing configurations using `auto` now use the D3DMetal default.
+When the backend is unset, WUR checks a 64-bit Windows executable's PE imports: a direct `d3d12.dll` import selects D3DMetal for that launch; other executables use bundled DXMT. This also applies to `container exec` when the executable is accessible as a host path or `C:\...` path. WUR does not use bundled SDK files or game arguments as a DX12 signal. Games that load D3D12 dynamically still need `launch.graphicsBackend=d3dmetal` explicitly. An explicit `dxmt` or `d3dmetal` takes precedence, and legacy `auto` selects D3DMetal.
 
 ```sh
-# Use DXMT for this launch.
-wur run game.exe --container winecx --set launch.graphicsBackend=dxmt
-# Or save DXMT for this game.
-wur override set game.exe --val launch.graphicsBackend=dxmt
+# Use D3DMetal for this DX12 launch.
+wur run game.exe --container winecx --set launch.graphicsBackend=d3dmetal
+# Or save D3DMetal for this game only.
+wur override set game.exe --val launch.graphicsBackend=d3dmetal
 ```
 
 The proprietary D3DMetal payload is not included in the upstream archive. Import `D3DMetal.framework` and `libd3dshared.dylib` into `Wine/lib/external`, plus Apple's x64 forwarder DLLs (`d3d10.dll`, `d3d11.dll`, `d3d12.dll`, `dxgi.dll`) from that same GPTK installation into `Wine/lib/external/wur-forwarders`. WUR deploys those forwarders to the runtime's builtin directory, preserving the original Wine DLLs under `wur-original-graphics`, and sets `CX_APPLEGPTK_LIBD3DSHARED_PATH` for D3DMetal launches. Merely adding Unix symlinks is insufficient. Selecting D3DMetal without the complete payload reports an error. D3DMetal applies to 64-bit programs; the bundled DXMT also has 32-bit DLLs.

@@ -218,7 +218,11 @@ async function prepareWineComponents(
   options: PrepareContainerOptions
 ): Promise<void> {
   if (runtime.source === 'winecx-gptk') {
-    await prepareBundledWineCxD3dMetal(container, runtime)
+    // Keep the vanilla runtime untouched for the bundled DXMT path.
+    // Prepare Apple's forwarders only for launches that request D3DMetal.
+    if (container.launch.graphicsBackend === 'auto' || container.launch.graphicsBackend === 'd3dmetal') {
+      await prepareBundledWineCxD3dMetal(container, runtime)
+    }
     await prepareBundledWineCxDxmt(container, runtime)
     return
   }

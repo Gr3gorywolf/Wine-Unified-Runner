@@ -19,8 +19,8 @@
   // },
 
   // "launch": {
-  //   // WineCX GPTK defaults to D3DMetal; select DXMT when needed.
-  //   "graphicsBackend": "dxmt", // dxmt | d3dmetal
+  //   // WineCX detects direct DX12 imports; set this for games that load DX12 dynamically.
+  //   "graphicsBackend": "d3dmetal", // dxmt | d3dmetal (legacy auto = d3dmetal)
   //   "enableEsync": true,
   //   "enableFsync": true,
   //   "enableMsync": false,
