@@ -22,6 +22,7 @@ WineCX GPTK ships DXMT separately from Wine. WUR installs its DLLs into prefixes
 
 - `npm run check` checks Biome formatting and TypeScript types.
 - `npm test` builds and runs the test suite. Tests that switch the compiled CLI home must restore it in `finally`.
+- Keep tests focused on stable behavior. Avoid assertions tied to the current host OS, architecture, release number, or a particular default component selection unless that platform policy is the behavior under test; use explicit inputs for platform-specific policy tests.
 - `npm run build-binary` builds `release/wur` and preserves existing portable state. Never use `--clean` without explicit user authorization: it deletes the entire release directory and its data.
 - `release/wur` is ignored by Git. Rebuilding it does not update an independently installed `wur` on `PATH`.
 - Preserve unrelated worktree changes. Keep CLI help, README examples, schemas, types, templates, and tests consistent when behavior changes.

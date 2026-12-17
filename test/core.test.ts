@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises'
-import { release as osRelease, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import test from 'node:test'
@@ -97,12 +97,8 @@ test('defaults create a portable container.json base', async () => {
     const container = newContainer('my-game', defaults, paths)
     assert.equal(container.name, 'my-game')
     assert.equal(container.prefix, join(home, 'containers', 'my-game', 'prefix'))
-    if (process.platform === 'darwin' && process.arch === 'arm64' && Number.parseInt(osRelease(), 10) >= 25) {
-      assert.equal(container.runtime.source, 'winecx-gptk')
-      assert.equal(container.components.dxvk.enabled, false)
-    } else {
-      assert.equal(container.components.dxvk.enabled, true)
-    }
+    assert.equal(container.runtime.source, defaults.container.runtime.source)
+    assert.equal(container.architecture, defaults.container.architecture)
   } finally {
     await rm(home, { recursive: true, force: true })
   }
