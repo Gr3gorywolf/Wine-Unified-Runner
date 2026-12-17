@@ -215,6 +215,7 @@ export async function runRuntime(
     inheritStdio?: boolean
     installPath?: string
     extraEnv?: NodeJS.ProcessEnv
+    onStart?: () => void
   } = {}
 ): Promise<SpawnResult> {
   if (!existsSync(runtime.bin)) throw new Error(`Runtime executable is missing: ${runtime.bin}`)
@@ -232,6 +233,11 @@ export async function runRuntime(
     stdio: inheritsStdio ? 'inherit' : 'pipe',
     detached: process.platform !== 'win32'
   })
+  if (!inheritsStdio) {
+    child.stdout?.resume()
+    child.stderr?.resume()
+  }
+  if (child.pid) options.onStart?.()
   if (child.pid) managedWineLaunches.set(child.pid, { pid: child.pid, runtime, env })
   try {
     return await waitForProcessExit(child, `Could not run ${runtime.bin}`, !inheritsStdio)
@@ -246,30 +252,49 @@ export async function runRuntime(
 }
 
 /** Stops background Wine services for this self-contained prefix. */
-export async function stopWineServer(container: ContainerConfig, runtime: InstalledRuntime): Promise<void> {
+export async function stopWineServer(
+  container: ContainerConfig,
+  runtime: InstalledRuntime,
+  quiet = false
+): Promise<void> {
   if (!runtime.wineserver || !existsSync(runtime.wineserver)) return
   const child = spawn(runtime.wineserver, ['-k'], {
     env: buildLaunchEnvironment(container, runtime),
-    stdio: 'inherit'
+    stdio: quiet ? 'ignore' : 'inherit'
   })
   // wineserver returns 1 when there is no active server, which is already the
   // desired state. A cleanup failure must not mask the game's exit status.
   await waitForProcessExit(child, `Could not stop wineserver for ${container.name}`, false).catch(() => undefined)
 }
 
-export async function initializePrefix(container: ContainerConfig, runtime: InstalledRuntime): Promise<void> {
+export async function initializePrefix(
+  container: ContainerConfig,
+  runtime: InstalledRuntime,
+  options: { quiet?: boolean; onProgress?: (elapsedMs: number) => void } = {}
+): Promise<boolean> {
   const marker =
     runtime.kind === 'proton' ? join(container.prefix, 'pfx', 'system.reg') : join(container.prefix, 'system.reg')
-  if (existsSync(marker)) return
+  if (existsSync(marker)) return false
   await mkdir(container.prefix, { recursive: true })
   const env = buildLaunchEnvironment(container, runtime)
   if (container.architecture === 'win32') env.WINEARCH = 'win32'
   if (container.architecture === 'wow64' && runtime.kind !== 'proton') env.WINEARCH = 'wow64'
 
   const args = runtime.kind === 'proton' ? ['run', 'wineboot', '--init'] : ['wineboot', '--init']
-  console.error(`Creating ${container.architecture} prefix for container ${container.name}…`)
-  const child = spawn(runtime.bin, args, { env, stdio: 'inherit' })
-  const result = await waitForProcessExit(child, 'Could not initialize prefix', false)
+  if (!options.quiet) console.error(`Creating wine container ${container.name} (${container.architecture})…`)
+  const startedAt = Date.now()
+  options.onProgress?.(0)
+  const child = spawn(runtime.bin, args, { env, stdio: options.quiet ? 'ignore' : 'inherit' })
+  const heartbeat = options.onProgress
+    ? setInterval(() => options.onProgress?.(Date.now() - startedAt), 1000)
+    : undefined
+  let result: SpawnResult
+  try {
+    result = await waitForProcessExit(child, 'Could not initialize prefix', false)
+  } finally {
+    if (heartbeat) clearInterval(heartbeat)
+  }
   if (result.code !== 0) throw new Error(`Prefix initialization failed with status ${result.code ?? result.signal}`)
-  await stopWineServer(container, runtime)
+  await stopWineServer(container, runtime, options.quiet)
+  return true
 }

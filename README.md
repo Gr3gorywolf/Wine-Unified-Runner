@@ -200,12 +200,12 @@ The first `wur run` creates a container named `default` when none exists. Create
 | Command | Purpose | Example |
 | --- | --- | --- |
 | `wur container list` | List containers, their runtimes, prefix paths, initialization state, and the current default. | `wur container list` |
-| `wur container create [name]` | Create and initialize a container. Supports `--runtime <source/version>`, repeatable `--component <name=true\|false>`, repeatable `--set <path=value>`, and `--no-initialize`. | `wur container create game --runtime ge-proton/latest --component vkd3d=true` |
+| `wur container create [name]` | Create and initialize a container, reporting preparation states and overall progress. Supports `--runtime <source/version>`, repeatable `--component <name=true\|false>`, repeatable `--set <path=value>`, and `--no-initialize`. | `wur container create game --runtime ge-proton/latest --component vkd3d=true` |
 | `wur container show [name]` | Show a container's complete validated configuration; also accepts `--name`. | `wur container show game --json` |
 | `wur container configure [name]` | Change one or more validated settings with repeatable `--set <path=value>`. | `wur container configure game --set launch.showFps=true` |
 | `wur container default [name]` | Show the current default when no name is given, or select a new default. | `wur container default game` |
 | `wur container remove [name]` | Remove a managed container and its prefix; `delete` is an alias. | `wur container remove game` |
-| `wur container prepare <name>` | Install the runtime and enabled components declared in `container.json`, then prepare the prefix. Emits installation messages and progress. | `wur container prepare game` |
+| `wur container prepare <name>` | Install the runtime and enabled components declared in `container.json`, then prepare the prefix. Emits preparation states and overall progress. | `wur container prepare game` |
 | `wur container install-redist [name]` | Download or reuse the cached Windows redistributable bundle and run its interactive installer. | `wur container install-redist game` |
 | `wur container exec <program> [arguments...]` | Run a Windows executable or Wine built-in inside a prepared container. Supports `--name` and `--cwd`. | `wur container exec winecfg --name game` |
 | `wur build [name]` | Build one or all container manifests found under `containers/*/config.json`; also accepts `--name <name>`. | `wur build my-game` |
@@ -496,10 +496,12 @@ Installations use **JSON Lines** so callers can display live progress:
 {"name":"dxvk","progress":100}
 ```
 
-`container prepare` also identifies the active installation in every event:
+`container create`, `container prepare`, and `run` emit JSON Lines with a `state` and an overall `progress` percentage. During first boot, `creating-prefix` reports elapsed time while Wine initializes the prefix; its percentage stays at the current stage until Wine finishes because Wine does not expose internal progress. Dependency downloads include their own percentage in `dependency`:
 
 ```json
-{"name":"dxvk","progress":42,"message":"Installing component dxvk/latest…"}
+{"name":"game","state":"creating-prefix","progress":20,"message":"Creating wine container…","indeterminate":true,"elapsedMs":5000}
+{"name":"game","state":"preparing-wine-components","progress":70,"message":"Installing component dxvk/latest…","dependency":{"name":"dxvk","progress":42}}
+{"name":"game","state":"prepared","progress":100,"message":"Container \"game\" is prepared."}
 ```
 
 Errors use one JSON object and WUR exits with a non-zero status:

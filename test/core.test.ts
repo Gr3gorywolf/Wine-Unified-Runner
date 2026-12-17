@@ -172,6 +172,78 @@ test('container prepare requires a positional container name and documents depen
   assert.match(result.stdout, /install dependencies from container\.json/)
 })
 
+test('create, prepare, and run stream ordered container states as JSON', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wur-container-progress-'))
+  const paths = portablePaths(root)
+  const source = process.platform === 'darwin' ? 'wine-staging-macos' : 'wine-lutris'
+  const runtimePath = join(paths.runtimes, `${source}--test`)
+  const runtimeBin =
+    process.platform === 'darwin'
+      ? join(runtimePath, 'Contents', 'Resources', 'wine', 'bin', 'wine')
+      : join(runtimePath, 'bin', 'wine')
+  const defaults = structuredClone(testDefaults)
+  defaults.container.runtime = { source, version: 'test' }
+  for (const component of Object.values(defaults.container.components)) component.enabled = false
+  try {
+    await mkdir(dirname(runtimeBin), { recursive: true })
+    await writeFile(
+      runtimeBin,
+      '#!/bin/sh\nif [ "$1" = wineboot ]; then sleep 1.2; printf "WINE REGISTRY Version 2\\n" > "$WINEPREFIX/system.reg"; fi\nexit 0\n'
+    )
+    await chmod(runtimeBin, 0o755)
+    await writeJson(join(runtimePath, 'runtime.json'), {
+      id: `${source}--test`,
+      source,
+      version: 'test',
+      kind: 'wine',
+      path: runtimePath,
+      bin: runtimeBin,
+      installedAt: '2026-01-01T00:00:00.000Z',
+      release: { date: '2026-01-01', download: 'https://example.invalid/wine', notesUrl: 'https://example.invalid' }
+    } satisfies InstalledRuntime)
+    await writeJson(paths.defaults, defaults)
+    await setCliHome(root)
+    const cli = resolve(process.cwd(), 'dist', 'src', 'cli.js')
+    const parse = (stdout: string) =>
+      stdout
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+    const created = parse(
+      (await execFileAsync(process.execPath, [cli, 'container', 'create', 'progress', '--json'])).stdout
+    )
+    const createEvents = created.filter((item) => typeof item.state === 'string')
+    assert.ok(createEvents.some((item) => item.state === 'creating-prefix' && item.indeterminate === true))
+    assert.ok(createEvents.some((item) => item.state === 'creating-prefix' && item.elapsedMs >= 1000))
+    assert.deepEqual(createEvents.at(-1)?.state, 'prepared')
+    assert.deepEqual(createEvents.at(-1)?.progress, 100)
+    assert.deepEqual(
+      createEvents.map((item) => item.progress),
+      [...createEvents.map((item) => item.progress)].sort((a, b) => a - b)
+    )
+    const prepared = parse(
+      (await execFileAsync(process.execPath, [cli, 'container', 'prepare', 'progress', '--json'])).stdout
+    )
+    assert.equal(
+      prepared.some((item) => item.state === 'creating-prefix'),
+      false
+    )
+    assert.equal(prepared.at(-1)?.progress, 100)
+    const executable = join(root, 'game.exe')
+    await writeFile(executable, '')
+    const launched = parse(
+      (await execFileAsync(process.execPath, [cli, 'run', executable, '--container', 'progress', '--json'])).stdout
+    )
+    assert.ok(launched.some((item) => item.state === 'preparing-wine-components'))
+    assert.ok(launched.some((item) => item.state === 'running'))
+    assert.equal(launched.at(-1)?.state, 'completed')
+    assert.equal(launched.at(-1)?.progress, 100)
+  } finally {
+    await setCliHome(defaultCliHome)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('run passes every argument after -- directly to the executable', () => {
   const normalized = normalizeExecutableFallback(
     ['data.exe', '--set', 'key=1', '--', '--dx11=true', '--fullscreen'],

@@ -56,6 +56,7 @@ function dependencyInstallOptions(
       ? (progress) => {
           const event: ContainerPrepareProgress = {
             name,
+            state: type === 'runtime' ? 'resolving-runtime' : 'preparing-wine-components',
             progress: Math.min(100, Math.max(0, Math.floor(progress))),
             message
           }
@@ -90,7 +91,8 @@ async function resolvedRuntime(
 async function registerNativeDlls(
   container: ContainerConfig,
   runtime: InstalledRuntime,
-  dlls: string[]
+  dlls: string[],
+  quiet = false
 ): Promise<void> {
   for (const dll of dlls) {
     const result = await runRuntime(
@@ -106,7 +108,7 @@ async function registerNativeDlls(
         'native,builtin',
         '/f'
       ],
-      { protonVerb: 'run' }
+      { protonVerb: 'run', inheritStdio: !quiet }
     )
     if (result.code !== 0) throw new Error(`Could not register ${dll} in ${container.name} (status ${result.code})`)
   }
@@ -134,7 +136,11 @@ const fallbackComponentDlls: Record<ContainerWineComponentRequest['name'], strin
   vkd3d: ['d3d12.dll', 'd3d12core.dll']
 }
 
-export async function prepareBundledWineCxDxmt(container: ContainerConfig, runtime: InstalledRuntime): Promise<void> {
+export async function prepareBundledWineCxDxmt(
+  container: ContainerConfig,
+  runtime: InstalledRuntime,
+  quiet = false
+): Promise<void> {
   const path = join(runtime.path, 'DXMT')
   if (!existsSync(path)) throw new Error(`WineCX GPTK does not contain its bundled DXMT payload: ${path}`)
 
@@ -148,7 +154,7 @@ export async function prepareBundledWineCxDxmt(container: ContainerConfig, runti
   const revision = `${runtime.version}:${runtime.installedAt}`
   const current = existsSync(marker) && (await readFile(marker, 'utf8')).trim() === revision
   const dlls = current ? await dllComponentFiles(component) : await applyDllComponent(component, container.prefix)
-  await registerNativeDlls(container, runtime, dlls)
+  await registerNativeDlls(container, runtime, dlls, quiet)
   if (!current) await writeFile(marker, `${revision}\n`, 'utf8')
 }
 
@@ -223,7 +229,7 @@ async function prepareWineComponents(
     if (container.launch.graphicsBackend === 'auto' || container.launch.graphicsBackend === 'd3dmetal') {
       await prepareBundledWineCxD3dMetal(container, runtime)
     }
-    await prepareBundledWineCxDxmt(container, runtime)
+    await prepareBundledWineCxDxmt(container, runtime, options.quiet)
     return
   }
   const requested: ContainerWineComponentRequest[] = [
@@ -255,7 +261,7 @@ async function prepareWineComponents(
       await unregisterNativeDlls(container, runtime, await componentRegistryDlls(item, container, paths))
     }
     const dlls = current ? await dllComponentFiles(component) : await applyDllComponent(component, container.prefix)
-    await registerNativeDlls(container, runtime, dlls)
+    await registerNativeDlls(container, runtime, dlls, options.quiet)
     if (!current) await writeFile(marker, `${component.version}\n`, 'utf8')
   }
 }
@@ -291,28 +297,70 @@ export async function prepareContainer(
   paths = getPaths(),
   options: PrepareContainerOptions = {}
 ): Promise<{ container: ContainerConfig; runtime: InstalledRuntime }> {
-  if (!canRunRuntimeOnThisSystem(container.runtime.source)) {
-    const alternatives = sourcesForPlatform()
-      .filter((source) => canRunRuntimeOnThisSystem(source.id))
-      .map((source) => source.id)
-      .join(', ')
-    throw new Error(
-      `${runtimeSources[container.runtime.source].label} cannot run on ${process.platform}/${process.arch}. Use one of: ${alternatives || 'no supported runtime detected'}. Run "wur suggest" for guidance.`
-    )
+  let progress = 0
+  let state: ContainerPrepareProgress['state'] = 'resolving-runtime'
+  const report = (
+    nextState: ContainerPrepareProgress['state'],
+    nextProgress: number,
+    message: string,
+    details: Partial<Pick<ContainerPrepareProgress, 'indeterminate' | 'elapsedMs' | 'dependency'>> = {}
+  ) => {
+    state = nextState
+    progress = Math.max(progress, Math.min(100, Math.floor(nextProgress)))
+    options.onProgress?.({ name: container.name, state, progress, message, ...details })
   }
-  const runtime = await resolvedRuntime(container, paths, options)
-  if (options.persist !== false) await saveContainer(container, paths)
-  await initializePrefix(container, runtime)
-  await ensureSharedUserProfile(container, runtime, paths)
-  await prepareWineComponents(container, runtime, paths, options)
-  await prepareRuntimeComponents(container, runtime, paths, options)
-  await stopWineServer(container, runtime)
-  return { container, runtime }
+  const dependencyOptions: PrepareContainerOptions = {
+    ...options,
+    onProgress: (event) =>
+      report(state, state === 'resolving-runtime' ? (event.progress * 19) / 100 : progress, event.message, {
+        dependency: { name: event.name, progress: event.progress }
+      })
+  }
+  report('resolving-runtime', 0, 'Resolving Wine runtime…')
+  try {
+    if (!canRunRuntimeOnThisSystem(container.runtime.source)) {
+      const alternatives = sourcesForPlatform()
+        .filter((source) => canRunRuntimeOnThisSystem(source.id))
+        .map((source) => source.id)
+        .join(', ')
+      throw new Error(
+        `${runtimeSources[container.runtime.source].label} cannot run on ${process.platform}/${process.arch}. Use one of: ${alternatives || 'no supported runtime detected'}. Run "wur suggest" for guidance.`
+      )
+    }
+    const runtime = await resolvedRuntime(container, paths, dependencyOptions)
+    report('resolving-runtime', 20, 'Wine runtime ready.')
+    if (options.persist !== false) await saveContainer(container, paths)
+    const initialized = await initializePrefix(container, runtime, {
+      quiet: options.quiet,
+      onProgress: options.onProgress
+        ? (elapsedMs) => report('creating-prefix', 20, 'Creating wine container…', { indeterminate: true, elapsedMs })
+        : undefined
+    })
+    report('preparing-profile', 60, initialized ? 'Wine container created. Preparing profile…' : 'Preparing profile…')
+    await ensureSharedUserProfile(container, runtime, paths)
+    report('preparing-wine-components', 70, 'Preparing Wine components…')
+    await prepareWineComponents(container, runtime, paths, dependencyOptions)
+    report('preparing-runtime-components', 90, 'Preparing runtime components…')
+    await prepareRuntimeComponents(container, runtime, paths, dependencyOptions)
+    report('stopping-wineserver', 95, 'Finishing Wine container preparation…')
+    await stopWineServer(container, runtime, options.quiet)
+    report('prepared', 100, `Container "${container.name}" is prepared.`)
+    return { container, runtime }
+  } catch (error) {
+    report('failed', progress, error instanceof Error ? error.message : String(error))
+    throw error
+  }
 }
 
 export async function createContainer(
   name: string,
-  options: { defaults?: DefaultsFile; initialize?: boolean; mutate?: (container: ContainerConfig) => void } = {},
+  options: {
+    defaults?: DefaultsFile
+    initialize?: boolean
+    mutate?: (container: ContainerConfig) => void
+    quiet?: boolean
+    onProgress?: (event: ContainerPrepareProgress) => void
+  } = {},
   paths = getPaths()
 ): Promise<ContainerConfig> {
   await ensurePaths(paths)
@@ -322,7 +370,14 @@ export async function createContainer(
   options.mutate?.(container)
   await mkdir(dirname(containerFile(paths, name)), { recursive: true })
   await saveContainer(container, paths)
-  if (options.initialize !== false) await prepareContainer(container, paths)
+  if (options.initialize !== false) await prepareContainer(container, paths, options)
+  else
+    options.onProgress?.({
+      name: container.name,
+      state: 'created',
+      progress: 100,
+      message: `Container "${container.name}" configuration created.`
+    })
   const config = await loadAppConfig(paths)
   if (!config.defaultContainer) {
     config.defaultContainer = name
@@ -411,8 +466,8 @@ export async function buildContainer(
   return built
 }
 
-export async function ensureDefaultContainer(paths = getPaths()): Promise<ContainerConfig> {
+export async function ensureDefaultContainer(paths = getPaths(), initialize = true): Promise<ContainerConfig> {
   const configured = await defaultContainer(paths)
   if (configured) return await loadContainer(configured, paths)
-  return await createContainer('default', { initialize: true }, paths)
+  return await createContainer('default', { initialize }, paths)
 }

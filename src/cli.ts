@@ -202,7 +202,7 @@ function createProgram(runPassthroughArguments: string[] = []): Command {
     .action((_options: object, command: Command) => listContainerConfigurations(commandUsesJson(command)))
   container
     .command('create')
-    .description('create a configured Wine prefix')
+    .description('create a configured Wine prefix with preparation progress')
     .argument('[name]', 'container name')
     .option('--name <name>', 'container name')
     .option('--runtime <source/version>', 'runtime reference')
@@ -248,7 +248,7 @@ function createProgram(runPassthroughArguments: string[] = []): Command {
     )
   container
     .command('prepare')
-    .description('install dependencies from container.json and prepare the Wine prefix')
+    .description('install dependencies from container.json and prepare the Wine prefix with progress')
     .argument('<name>', 'container name')
     .action((name: string, _options: object, command: Command) =>
       prepareContainerConfiguration(name, commandUsesJson(command))
@@ -332,7 +332,7 @@ function createProgram(runPassthroughArguments: string[] = []): Command {
 
   program
     .command('run')
-    .description('launch a Windows executable with the selected or default container')
+    .description('prepare a container with progress and launch a Windows executable')
     .argument('<executable>', 'Windows executable or script')
     .argument('[arguments...]', 'arguments passed to the Windows program')
     .option('--container <name>', 'container to use')

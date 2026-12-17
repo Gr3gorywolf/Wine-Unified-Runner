@@ -66,6 +66,8 @@ export async function createContainerConfiguration(
     name,
     {
       initialize: options.initialize,
+      quiet: true,
+      onProgress: containerPrepareProgressReporter(json),
       mutate: (created) => {
         if (options.runtime) Object.assign(created.runtime, parseRuntimeReference(options.runtime))
         for (const component of options.component) {
@@ -80,7 +82,8 @@ export async function createContainerConfiguration(
     },
     getPaths()
   )
-  output(container, json)
+  if (json) console.log(JSON.stringify(container))
+  else output(container, false)
 }
 
 export async function showContainerConfiguration(
@@ -127,16 +130,18 @@ export async function removeContainerConfiguration(
   output({ removed: true, ...(await removeContainer(requireContainerName(nameArgument, options), getPaths())) }, json)
 }
 
-function containerPrepareProgressReporter(json: boolean): (event: ContainerPrepareProgress) => void {
-  const lastProgress = new Map<string, number>()
+export function containerPrepareProgressReporter(json: boolean): (event: ContainerPrepareProgress) => void {
+  let lastText = ''
   return (event) => {
-    if (lastProgress.get(event.name) === event.progress) return
-    lastProgress.set(event.name, event.progress)
     if (json) {
       console.log(JSON.stringify(event))
       return
     }
-    console.error(`${event.message} ${event.progress}%`)
+    const elapsed = event.elapsedMs === undefined ? '' : ` (${Math.floor(event.elapsedMs / 1000)}s)`
+    const key = `${event.state}:${event.progress}:${event.dependency?.progress ?? ''}:${Math.floor((event.elapsedMs || 0) / 5000)}`
+    if (key === lastText) return
+    lastText = key
+    console.error(`[${event.progress}%] ${event.message}${elapsed}`)
   }
 }
 
@@ -150,6 +155,7 @@ export async function prepareContainerConfiguration(name: string, json: boolean)
   })
   const result = {
     name: prepared.container.name,
+    state: 'prepared',
     progress: 100,
     message: `Container "${prepared.container.name}" is prepared.`,
     runtime: `${prepared.runtime.source}/${prepared.runtime.version}`,

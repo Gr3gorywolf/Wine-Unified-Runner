@@ -31,8 +31,22 @@ export interface ContainerConfig {
 
 export interface ContainerPrepareProgress {
   name: string
+  state:
+    | 'resolving-runtime'
+    | 'creating-prefix'
+    | 'preparing-profile'
+    | 'preparing-wine-components'
+    | 'preparing-runtime-components'
+    | 'stopping-wineserver'
+    | 'prepared'
+    | 'created'
+    | 'failed'
   progress: number
   message: string
+  /** Wine does not expose a measurable percentage while wineboot is running. */
+  indeterminate?: boolean
+  elapsedMs?: number
+  dependency?: { name: string; progress: number }
 }
 
 export interface PrepareContainerOptions {
@@ -40,7 +54,7 @@ export interface PrepareContainerOptions {
   persist?: boolean
   /** Suppress the installers' own output when progress is handled by a caller. */
   quiet?: boolean
-  /** Reports download and installation progress for every missing dependency. */
+  /** Reports overall preparation stages and dependency progress. */
   onProgress?: (event: ContainerPrepareProgress) => void
 }
 
