@@ -99,6 +99,17 @@ function steamClientPath(): string {
   return choices.find(existsSync) || choices[0]
 }
 
+const DXMT_DLL_OVERRIDES = 'd3d10core,d3d11,dxgi,winemetal=n,b;d3d12,d3d12core=b'
+const D3DMETAL_DLL_OVERRIDES = 'd3d10,d3d10_1,d3d10core,d3d11,d3d12,d3d12core,dxgi=b;nvapi,nvapi64,nvngx,winemetal=b'
+
+function enabledEnvironment(entries: Array<[boolean, string, string]>): NodeJS.ProcessEnv {
+  return Object.fromEntries(entries.filter(([enabled]) => enabled).map(([, key, value]) => [key, value]))
+}
+
+function appendEnvironmentValue(previous: string | undefined, value: string, separator: string): string {
+  return previous ? `${previous}${separator}${value}` : value
+}
+
 export function buildLaunchEnvironment(
   container: ContainerConfig,
   runtime: InstalledRuntime,
@@ -106,12 +117,25 @@ export function buildLaunchEnvironment(
   installPath?: string
 ): NodeJS.ProcessEnv {
   const launch = container.launch
+  const isProton = runtime.kind === 'proton'
+  const isLinux = process.platform === 'linux'
+  const isMac = process.platform === 'darwin'
+  const isWineCx = runtime.source === 'winecx-gptk'
+  const hasNvapi = container.components.dxvkNvapi.enabled
+  const usesD3dMetal = launch.graphicsBackend === 'auto' || launch.graphicsBackend === 'd3dmetal'
   const customEnvironment = Object.fromEntries(
     Object.entries(launch.environment).map(([key, value]) => [key, String(value)])
   )
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     ...customEnvironment,
+    ...enabledEnvironment([
+      [launch.fsr, 'WINE_FULLSCREEN_FSR_STRENGTH', String(launch.fsrSharpness)],
+      [launch.showFps && isMac, 'MTL_HUD_ENABLED', '1'],
+      [launch.showFps && !isMac, 'DXVK_HUD', 'fps'],
+      [launch.dxvkFrameRate !== null, 'DXVK_FRAME_RATE', String(launch.dxvkFrameRate)],
+      [Boolean(installPath) && isLinux, 'STEAM_COMPAT_INSTALL_PATH', installPath || '']
+    ]),
     // Keep the Windows identity stable across Wine, CrossOver, GPTK and
     // Proton. HOME intentionally remains the real host home; the portable
     // Windows profile is provided by drive_c/users/user in each prefix.
@@ -121,72 +145,62 @@ export function buildLaunchEnvironment(
     WINEPREFIX: container.prefix,
     WINE_FULLSCREEN_FSR: launch.fsr ? '1' : '0'
   }
-  if (runtime.source === 'winecx-gptk') {
-    const bundledLibraries = join(runtime.path, 'Wine', 'lib')
-    environment.DYLD_FALLBACK_LIBRARY_PATH = environment.DYLD_FALLBACK_LIBRARY_PATH
-      ? `${bundledLibraries}:${environment.DYLD_FALLBACK_LIBRARY_PATH}`
-      : bundledLibraries
-  }
-  if (launch.fsr) environment.WINE_FULLSCREEN_FSR_STRENGTH = String(launch.fsrSharpness)
-  if (launch.showFps) {
-    if (process.platform === 'darwin') environment.MTL_HUD_ENABLED = '1'
-    else environment.DXVK_HUD = 'fps'
-  }
-  if (launch.dxvkFrameRate !== null) environment.DXVK_FRAME_RATE = String(launch.dxvkFrameRate)
+  if (isWineCx)
+    environment.DYLD_FALLBACK_LIBRARY_PATH = [join(runtime.path, 'Wine', 'lib'), environment.DYLD_FALLBACK_LIBRARY_PATH]
+      .filter(Boolean)
+      .join(':')
   if (launch.verboseLogs) {
     environment.WINEDEBUG ||= '+fixme'
     environment.DXVK_LOG_LEVEL ||= 'info'
     environment.VKD3D_DEBUG ||= 'fixme'
   }
-  if (installPath && process.platform === 'linux') environment.STEAM_COMPAT_INSTALL_PATH = installPath
-
-  if (runtime.kind === 'proton') {
-    environment.STEAM_COMPAT_CLIENT_INSTALL_PATH = steamClientPath()
-    environment.STEAM_COMPAT_DATA_PATH = container.prefix
-    environment.PROTONPATH = runtime.path
+  if (isProton) {
+    Object.assign(environment, {
+      STEAM_COMPAT_CLIENT_INSTALL_PATH: steamClientPath(),
+      STEAM_COMPAT_DATA_PATH: container.prefix,
+      PROTONPATH: runtime.path,
+      ...enabledEnvironment([
+        [!launch.enableEsync, 'PROTON_NO_ESYNC', '1'],
+        [!launch.enableFsync, 'PROTON_NO_FSYNC', '1'],
+        [launch.enableWayland, 'PROTON_ENABLE_WAYLAND', '1'],
+        [launch.enableWayland && launch.enableHdr, 'PROTON_ENABLE_HDR', '1'],
+        [launch.enableWow64, 'PROTON_USE_WOW64', '1'],
+        [hasNvapi, 'PROTON_ENABLE_NVAPI', '1'],
+        [hasNvapi, 'DXVK_NVAPI_ALLOW_OTHER_DRIVERS', '1'],
+        [!hasNvapi, 'PROTON_DISABLE_NVAPI', '1']
+      ])
+    })
     environment.STEAM_COMPAT_APP_ID ||= '0'
     environment.SteamAppId ||= environment.STEAM_COMPAT_APP_ID
     environment.SteamGameId ||= `wur-${gameId}`
     environment.PROTON_LOG_DIR ||= container.prefix
-    if (!launch.enableEsync) environment.PROTON_NO_ESYNC = '1'
-    if (!launch.enableFsync) environment.PROTON_NO_FSYNC = '1'
-    if (launch.enableWayland) environment.PROTON_ENABLE_WAYLAND = '1'
-    if (launch.enableWayland && launch.enableHdr) environment.PROTON_ENABLE_HDR = '1'
-    if (launch.enableWow64) environment.PROTON_USE_WOW64 = '1'
-    if (container.components.dxvkNvapi.enabled) {
-      environment.PROTON_ENABLE_NVAPI = '1'
-      environment.DXVK_NVAPI_ALLOW_OTHER_DRIVERS = '1'
-    } else {
-      environment.PROTON_DISABLE_NVAPI = '1'
-    }
   } else {
-    environment.WINEDLLOVERRIDES = environment.WINEDLLOVERRIDES
-      ? `${environment.WINEDLLOVERRIDES};winemenubuilder.exe=d`
-      : 'winemenubuilder.exe=d'
-    if (launch.enableEsync) environment.WINEESYNC = '1'
-    if (launch.enableFsync && process.platform === 'linux') environment.WINEFSYNC = '1'
-    if (launch.enableMsync && process.platform === 'darwin') environment.WINEMSYNC = '1'
-    if (launch.enableWayland && process.platform === 'linux') {
+    environment.WINEDLLOVERRIDES = appendEnvironmentValue(environment.WINEDLLOVERRIDES, 'winemenubuilder.exe=d', ';')
+    Object.assign(
+      environment,
+      enabledEnvironment([
+        [launch.enableEsync, 'WINEESYNC', '1'],
+        [launch.enableFsync && isLinux, 'WINEFSYNC', '1'],
+        [launch.enableMsync && isMac, 'WINEMSYNC', '1'],
+        [launch.enableWow64 && isLinux, 'WINEARCH', 'wow64'],
+        [hasNvapi && isLinux, 'DXVK_ENABLE_NVAPI', '1'],
+        [hasNvapi && isLinux, 'DXVK_NVAPI_ALLOW_OTHER_DRIVERS', '1']
+      ])
+    )
+    if (launch.enableWayland && isLinux) {
       environment.DISPLAY = ''
       if (launch.enableHdr) environment.DXVK_HDR = '1'
     }
-    if (launch.enableWow64 && process.platform === 'linux') environment.WINEARCH = 'wow64'
-    if (container.components.dxvkNvapi.enabled && process.platform === 'linux') {
-      environment.DXVK_ENABLE_NVAPI = '1'
-      environment.DXVK_NVAPI_ALLOW_OTHER_DRIVERS = '1'
-    }
   }
-  if (runtime.source === 'winecx-gptk') {
-    const d3dmetal = launch.graphicsBackend === 'auto' || launch.graphicsBackend === 'd3dmetal'
-    if (d3dmetal) {
+  if (isWineCx) {
+    if (usesD3dMetal)
       environment.CX_APPLEGPTK_LIBD3DSHARED_PATH = join(runtime.path, 'Wine', 'lib', 'external', 'libd3dshared.dylib')
-    } else {
-      delete environment.CX_APPLEGPTK_LIBD3DSHARED_PATH
-    }
-    const graphics = d3dmetal
-      ? 'd3d10,d3d10_1,d3d10core,d3d11,d3d12,d3d12core,dxgi=b;nvapi,nvapi64,nvngx,winemetal=b'
-      : 'd3d10core,d3d11,dxgi,winemetal=n,b;d3d12,d3d12core=b'
-    environment.WINEDLLOVERRIDES = [environment.WINEDLLOVERRIDES, graphics].filter(Boolean).join(';')
+    else delete environment.CX_APPLEGPTK_LIBD3DSHARED_PATH
+    environment.WINEDLLOVERRIDES = appendEnvironmentValue(
+      environment.WINEDLLOVERRIDES,
+      usesD3dMetal ? D3DMETAL_DLL_OVERRIDES : DXMT_DLL_OVERRIDES,
+      ';'
+    )
   }
   return environment
 }

@@ -249,6 +249,11 @@ async function prepareWineComponents(
       ))
     const marker = join(container.prefix, `current_${item.name}`)
     const current = existsSync(marker) && (await readFile(marker, 'utf8')).trim() === component.version
+    if (!current && existsSync(marker)) {
+      // A different release can ship a different DLL set. Remove the old
+      // registry entries before registering the new release's files.
+      await unregisterNativeDlls(container, runtime, await componentRegistryDlls(item, container, paths))
+    }
     const dlls = current ? await dllComponentFiles(component) : await applyDllComponent(component, container.prefix)
     await registerNativeDlls(container, runtime, dlls)
     if (!current) await writeFile(marker, `${component.version}\n`, 'utf8')

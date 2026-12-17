@@ -214,7 +214,7 @@ The first `wur run` creates a container named `default` when none exists. Create
 
 A **game override** is a `wur-overrides.jsonc` sidecar stored beside a Windows executable. It changes the selected container, component versions, launch flags, or environment variables for that game only. This is useful when several games can share a container but one of them needs a small exception.
 
-Overrides are applied in memory for the launch and never rewrite the container. The generated JSONC template includes comments and every supported property.
+Each launch first prepares the prefix from `container.json`, then applies the game's JSONC overrides and any `--set` values. `--set` wins over JSONC for the same setting. Component changes are restored to the container's selection when the launch ends, and none of these launch settings rewrite `container.json`. The generated JSONC template includes comments and every supported property.
 
 | Command | Purpose | Example |
 | --- | --- | --- |

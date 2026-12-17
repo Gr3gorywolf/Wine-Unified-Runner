@@ -2,7 +2,6 @@ import { dirname, resolve } from 'node:path'
 import {
   applyGameOverrideExpressions,
   applyGameOverrides,
-  hasGameLaunchOverrides,
   loadContainer,
   loadGameOverrides
 } from '../services/config.js'
@@ -34,28 +33,43 @@ export async function runExecutable(
     launchContainer.launch.graphicsBackend === undefined &&
     importsD3d12(executablePath)
   if (detectedDx12) launchContainer.launch.graphicsBackend = 'd3dmetal'
-  const prepared = await prepareContainer(launchContainer, paths, {
-    persist: !hasGameLaunchOverrides(effectiveOverrides) && !detectedDx12
-  })
-  const execution = await (async () => {
+  // The prefix may still contain DLLs and registry overrides from an earlier
+  // launch. Always synchronize it with container.json before applying this
+  // game's temporary component selection.
+  const base = await prepareContainer(container, paths, { persist: false })
+  const changesComponents = JSON.stringify(container.components) !== JSON.stringify(launchContainer.components)
+  const needsD3dMetal =
+    base.runtime.source === 'winecx-gptk' &&
+    (launchContainer.launch.graphicsBackend === 'auto' || launchContainer.launch.graphicsBackend === 'd3dmetal')
+  let restoreComponents = false
+  try {
+    if (changesComponents || needsD3dMetal) {
+      restoreComponents = changesComponents
+      await prepareContainer(launchContainer, paths, { persist: false })
+    }
+    let execution
     try {
-      const backend = resolveGraphicsBackend(prepared.container, prepared.runtime)
+      const backend = resolveGraphicsBackend(launchContainer, base.runtime)
       // Resolve the default without changing the container configuration.
-      const executionContainer = structuredClone(prepared.container)
+      const executionContainer = structuredClone(launchContainer)
       if (backend) {
         executionContainer.launch.graphicsBackend = backend
         if (!json) console.error(`Graphics backend: ${backend}`)
       }
-      return await runRuntime(executionContainer, prepared.runtime, [executablePath, ...gameArgs], {
-        protonVerb: prepared.runtime.kind === 'proton' ? 'waitforexitandrun' : 'run',
+      execution = await runRuntime(executionContainer, base.runtime, [executablePath, ...gameArgs], {
+        protonVerb: base.runtime.kind === 'proton' ? 'waitforexitandrun' : 'run',
         cwd: options.cwd ? resolve(options.cwd) : dirname(executablePath),
         installPath: dirname(executablePath),
-        extraEnv: await componentRuntimeEnvironment(prepared.container, prepared.runtime)
+        extraEnv: await componentRuntimeEnvironment(launchContainer, base.runtime)
       })
     } finally {
-      await stopWineServer(prepared.container, prepared.runtime)
+      await stopWineServer(launchContainer, base.runtime)
     }
-  })()
-  if (json) output(execution, true)
-  if (execution.code !== 0) process.exitCode = execution.code || 1
+    if (json) output(execution, true)
+    if (execution.code !== 0) process.exitCode = execution.code || 1
+  } finally {
+    // A failed preparation can already have copied DLLs or changed the
+    // registry, so restore even when the executable never started.
+    if (restoreComponents) await prepareContainer(container, paths, { persist: false })
+  }
 }

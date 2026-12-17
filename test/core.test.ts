@@ -324,6 +324,18 @@ test('container prepare disables a DLL component through registry overrides with
     await prepareContainer(container, paths)
     assert.match(await readFile(commandLog, 'utf8'), /reg add .*DllOverrides \/v d3d11 \/d native,builtin \/f/u)
     assert.equal(await readFile(marker, 'utf8'), 'test\n')
+
+    const nextPath = join(paths.components, componentName, 'next')
+    await mkdir(join(nextPath, 'x64'), { recursive: true })
+    await writeFile(join(nextPath, 'x64', 'd3d9.dll'), 'next-dll')
+    await writeJson(join(nextPath, 'component.json'), { ...component, version: 'next', path: nextPath })
+    await writeFile(commandLog, '')
+    container.components.dxvk.version = 'next'
+    await prepareContainer(container, paths)
+    const changedVersionLog = await readFile(commandLog, 'utf8')
+    assert.match(changedVersionLog, /reg delete .*DllOverrides \/v d3d11 \/f/u)
+    assert.match(changedVersionLog, /reg add .*DllOverrides \/v d3d9 \/d native,builtin \/f/u)
+    assert.equal(await readFile(marker, 'utf8'), 'next\n')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -613,6 +625,109 @@ test('run documents repeatable in-memory game overrides', async () => {
   const result = await execFileAsync(process.execPath, [cliPath, 'run', '--help'])
   assert.match(result.stdout, /--set <path=value>/)
   assert.match(result.stdout, /same syntax as wur override set/)
+})
+
+test('successive game launches restore container components and use only their own environment overrides', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wur-launch-isolation-'))
+  const paths = portablePaths(root)
+  const source = process.platform === 'darwin' ? 'wine-staging-macos' : 'wine-lutris'
+  const componentName = process.platform === 'darwin' ? 'dxvk-macos' : 'dxvk'
+  const runtimePath = join(paths.runtimes, `${source}--test`)
+  const runtimeBin =
+    process.platform === 'darwin'
+      ? join(runtimePath, 'Contents', 'Resources', 'wine', 'bin', 'wine')
+      : join(runtimePath, 'bin', 'wine')
+  const launches = join(root, 'launches.log')
+  const dll = join(root, 'containers', 'shared', 'prefix', 'drive_c', 'windows', 'system32', 'd3d11.dll')
+  try {
+    await mkdir(dirname(runtimeBin), { recursive: true })
+    await writeFile(
+      runtimeBin,
+      `#!/bin/sh\ncase "$1" in\n  *.exe) printf '%s|%s|%s|%s\\n' "$1" "$DXVK_FRAME_RATE" "$RUN_TAG" "$(cat ${JSON.stringify(dll)})" >> ${JSON.stringify(launches)};;\nesac\ncase "$1" in\n  *fail.exe) exit 7;;\nesac\nexit 0\n`
+    )
+    await chmod(runtimeBin, 0o755)
+    await writeJson(join(runtimePath, 'runtime.json'), {
+      id: `${source}--test`,
+      source,
+      version: 'test',
+      kind: 'wine',
+      path: runtimePath,
+      bin: runtimeBin,
+      installedAt: '2026-01-01T00:00:00.000Z',
+      release: { date: '2026-01-01', download: 'https://example.invalid/wine', notesUrl: 'https://example.invalid' }
+    } satisfies InstalledRuntime)
+    for (const version of ['base', 'sidecar', 'cli']) {
+      const componentPath = join(paths.components, componentName, version)
+      await mkdir(join(componentPath, 'x64'), { recursive: true })
+      await writeFile(join(componentPath, 'x64', 'd3d11.dll'), version)
+      await writeJson(join(componentPath, 'component.json'), {
+        name: componentName,
+        version,
+        path: componentPath,
+        installedAt: '2026-01-01T00:00:00.000Z',
+        release: { date: '2026-01-01', download: 'https://example.invalid/dxvk', notesUrl: 'https://example.invalid' }
+      } satisfies InstalledComponent)
+    }
+    const container = newContainer('shared', testDefaults, paths)
+    container.runtime = { source, version: 'test' }
+    container.components.dxvk = { enabled: true, version: 'base' }
+    container.components.vkd3d.enabled = false
+    container.launch.environment.RUN_TAG = 'base'
+    await mkdir(join(container.prefix, 'drive_c', 'windows', 'system32'), { recursive: true })
+    await writeFile(join(container.prefix, 'system.reg'), 'WINE REGISTRY Version 2\n')
+    await saveContainer(container, paths)
+    const originalJson = await readFile(join(paths.containers, 'shared', 'container.json'), 'utf8')
+    const games = ['first', 'second', 'plain'].map((name) => join(root, 'games', name, `${name}.exe`))
+    for (const game of games) {
+      await mkdir(dirname(game), { recursive: true })
+      await writeFile(game, '')
+    }
+    for (const game of games.slice(0, 2)) {
+      await writeFile(
+        join(dirname(game), 'wur-overrides.jsonc'),
+        JSON.stringify({
+          components: { dxvk: { version: 'sidecar' } },
+          launch: { dxvkFrameRate: 60, environment: { RUN_TAG: 'sidecar' } }
+        })
+      )
+    }
+    await setCliHome(root)
+    await execFileAsync(process.execPath, [
+      cliPath,
+      'run',
+      games[0],
+      '--container',
+      'shared',
+      '--set',
+      'components.dxvk.version=cli',
+      '--set',
+      'launch.environment.RUN_TAG=cli'
+    ])
+    assert.equal(await readFile(dll, 'utf8'), 'base')
+    await execFileAsync(process.execPath, [cliPath, 'run', games[1], '--container', 'shared'])
+    assert.equal(await readFile(dll, 'utf8'), 'base')
+    await execFileAsync(process.execPath, [cliPath, 'run', games[2], '--container', 'shared'])
+    assert.deepEqual((await readFile(launches, 'utf8')).trim().split('\n'), [
+      `${games[0]}|60|cli|cli`,
+      `${games[1]}|60|sidecar|sidecar`,
+      `${games[2]}||base|base`
+    ])
+    assert.equal(await readFile(dll, 'utf8'), 'base')
+    assert.equal(await readFile(join(paths.containers, 'shared', 'container.json'), 'utf8'), originalJson)
+    const failingGame = join(root, 'games', 'failing', 'fail.exe')
+    await mkdir(dirname(failingGame), { recursive: true })
+    await writeFile(failingGame, '')
+    await writeFile(
+      join(dirname(failingGame), 'wur-overrides.jsonc'),
+      JSON.stringify({ components: { dxvk: { version: 'cli' } } })
+    )
+    await assert.rejects(execFileAsync(process.execPath, [cliPath, 'run', failingGame, '--container', 'shared']))
+    assert.equal(await readFile(dll, 'utf8'), 'base')
+    assert.equal(await readFile(join(paths.containers, 'shared', 'container.json'), 'utf8'), originalJson)
+  } finally {
+    await setCliHome(defaultCliHome)
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('an existing Windows-launchable file is eligible for the implicit run command', async () => {
